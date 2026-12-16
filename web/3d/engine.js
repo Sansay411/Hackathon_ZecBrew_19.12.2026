@@ -90,7 +90,8 @@ export function startGallery(prepare) {
   renderer.toneMappingExposure = 1.02;
   renderer.transmissionResolutionScale = .7;
   const studio = lighting(renderer);
-  const canCompose = renderer.extensions.has('EXT_color_buffer_float');
+  // Пост-обработка на части GPU отдаёт непрозрачный кадр: белый прямоугольник поверх UI. Рисуем напрямую.
+  const canCompose = false;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   canvas.className = 'gallery-3d';
   canvas.setAttribute('aria-hidden', 'true');

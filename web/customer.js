@@ -2,6 +2,7 @@
 //   /customer?t=TOKEN             — дисплей у кассы: витрина, счёт с QR, «оплачено», приготовление.
 //   /customer?t=TOKEN&mode=order  — самозаказ с телефона: выбор напитка в 3D-вырезе, чаевые, оплата, статус.
 import { iconHtml, iconName, ui3d, svg, initTelegram } from '/icons.js';
+import { prop, star, driftEdge, dashes, snow, zecAmount, fiatAmount } from '/winter.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -11,9 +12,12 @@ const TOKEN = qs.get('t') || '';
 const MODE = qs.get('mode') === 'order' ? 'order' : 'display';
 const tg = await initTelegram();
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
+document.body.classList.add(MODE === 'order' ? 'mode-order' : 'mode-display');
 
 const S = { cafe: null, menu: [], rate: null, order: null };
-const money = (v) => `${Math.round(v).toLocaleString('ru-RU')} ${SYM[S.cafe?.fiat] || ''}`;
+const sym = () => SYM[S.cafe?.fiat] || '';
+const money = (v) => `${Math.round(v).toLocaleString('ru-RU')} ${sym()}`;
+const zecOf = (fiat) => (S.rate ? (fiat / S.rate).toFixed(4).replace('.', ',') : null);
 const vibrate = (p) => { try { tg?.HapticFeedback?.impactOccurred?.('light') ?? navigator.vibrate?.(p); } catch { /* нет вибро */ } };
 
 let toastTimer;
@@ -37,22 +41,31 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-// The WebP stays visible until the first successful WebGL draw.
-const SHIELD = `<span class="shield-badge">${ui3d('shield')}Сумма и адрес скрыты в блокчейне</span>`;
-const network = () => `<span class="network">${S.cafe.demo ? 'Демо' : S.cafe.network === 'main' ? 'Mainnet' : 'Testnet'}</span>`;
+// Сцена из референса: синий фон, боке, чёрточки, снег. Один раз на страницу, под всем остальным.
+document.body.insertAdjacentHTML('afterbegin', `<div class="backdrop stage" aria-hidden="true">${dashes()}${snow(MODE === 'order' ? 18 : 34)}</div>`);
 
-function portal(item, stage, arrows = false, direction = 1) {
+const SHIELD = `<span class="shield-badge"><img src="/assets/fx/shield.webp" alt="" onerror="this.src='/assets/3d/shield.webp'" />Сумма и адрес скрыты в блокчейне</span>`;
+const network = () => (S.cafe.demo ? 'Демо' : S.cafe.network === 'main' ? 'Mainnet' : 'Testnet');
+const rateChip = () => (S.rate ? `<span class="star-chip num">1 ZEC · ${money(S.rate)}${star()}</span>` : `<span class="star-chip">${network()}${star()}</span>`);
+
+// «Вырез» в духе Drinkit: окно в синюю сцену, из которого 3D-напиток выходит наружу.
+function cutout(item, stage, { arrows = false, direction = 1 } = {}) {
   const name = iconName(item) || (item?.category === 'Еда' ? 'croissant' : 'cappuccino');
-  const image = ui3d(name, 'sculpture', stage);
+  const model = ui3d(name, 'sculpture', stage)
+    .replace('aria-hidden=', `data-direction="${direction}" data-order="${esc(S.order?.code || '')}" aria-hidden=`);
   return `<div class="portal" id="portal" data-recipe="${name}">
-    <div class="window" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
-    ${image.replace('aria-hidden=', `data-direction="${direction}" data-order="${esc(S.order?.code || '')}" aria-hidden=`)}
-    ${arrows ? `<div class="swipe-hint">
-      <button data-prev aria-label="Предыдущая позиция">${svg('back')}</button>
-      <button data-next aria-label="Следующая позиция">${svg('back')}</button>
-    </div>` : ''}
+    <div class="window" aria-hidden="true"><b></b><b></b><b></b></div>
+    ${model}
+    ${arrows ? `<button class="round sm light nav prev" data-prev aria-label="Предыдущая позиция">${svg('back', 20)}</button>
+      <button class="round sm light nav next" data-next aria-label="Следующая позиция">${svg('back', 20)}</button>` : ''}
   </div>`;
 }
+
+// Кластер праздничных объектов, как на первом референсе: подарок с монетами в центре.
+const cluster = (cls = '') => `<div class="cluster ${cls}" aria-hidden="true">
+  ${prop('velvet_trees', 'c-tree')}${prop('chrome_star', 'c-star float')}${prop('candy_cane', 'c-cane float d2')}
+  ${prop('gift_zec', 'c-gift float d3')}${prop('bauble', 'c-ball float')}${prop('snowflake', 'c-flake float d2')}${prop('zec_coin', 'c-coin float d3')}
+</div>`;
 
 function countdown(o) {
   const left = Math.max(0, new Date(o.expires_at) - Date.now());
@@ -63,16 +76,17 @@ function statusPill(o) {
   if (o.status === 'paid') return '<span class="pill paid"><i class="dot"></i>Оплачено</span>';
   if (o.status === 'expired') return '<span class="pill off"><i class="dot"></i>Счёт истёк</span>';
   if (o.status === 'cancelled') return '<span class="pill off"><i class="dot"></i>Заказ отменён</span>';
-  if (o.phase === 'confirming') return `<span class="pill confirming"><i class="dot"></i>Платёж в сети · ${Math.min(o.confirmations, o.min_conf)} из ${o.min_conf}</span>`;
-  if (o.phase === 'underpaid') return `<span class="pill warn"><i class="dot"></i>Ждём доплату · <span data-cd>${countdown(o)}</span></span>`;
-  return `<span class="pill"><i class="dot"></i>Ждём оплату · <span data-cd>${countdown(o)}</span></span>`;
+  if (o.phase === 'confirming') return `<span class="pill confirming"><i class="dot"></i><span>Платёж в сети · ${Math.min(o.confirmations, o.min_conf)} из ${o.min_conf}</span></span>`;
+  if (o.phase === 'underpaid') return `<span class="pill warn"><i class="dot"></i><span>Ждём доплату · <span data-cd>${countdown(o)}</span></span></span>`;
+  return `<span class="pill"><i class="dot"></i><span>Ждём оплату · <span data-cd>${countdown(o)}</span></span></span>`;
 }
 
 function qrHtml(o) {
   const dim = o.status !== 'pending' || o.phase === 'confirming';
-  return `<div class="qr ${dim ? 'dim' : ''}"><img class="code" src="${o.qr}" alt="QR-код оплаты ZIP-321" />
-    </div>`;
+  return `<div class="qr ${dim ? 'dim' : ''}"><img class="code" src="${o.qr}" alt="QR-код оплаты ZIP-321" /><i class="scan"></i></div>`;
 }
+
+const progressHtml = (o) => `<div class="progress"><i style="width:${Math.max(12, (Math.min(o.confirmations, o.min_conf) / Math.max(1, o.min_conf)) * 100)}%"></i></div>`;
 
 const mainItem = (o) => {
   // В вырезе показываем напиток (а не еду), самый дорогой из заказа.
@@ -88,10 +102,19 @@ setInterval(() => {
   document.querySelectorAll('[data-cd]').forEach((el) => (el.textContent = countdown(S.order)));
 }, 1000);
 
+function brand() {
+  return `<div class="brand"><span class="logo"><img src="/assets/logo.png" alt="" /></span><b>${esc(S.cafe.name)}</b></div>`;
+}
+
+function renderError(text) {
+  clearInterval(D.showcaseTimer);
+  $('#app').innerHTML = `<div class="empty enter">${prop('mascot_peek', 'err-mascot')}<div class="pearl bubble"><p>${esc(text)}</p></div></div>`;
+}
+
 // =====================================================================
 // ДИСПЛЕЙ У КАССЫ
 // =====================================================================
-const D = { view: null, sig: '', showcaseI: 0, showcaseTimer: null, paidAt: 0 };
+const D = { view: null, sig: '', showcaseI: 0, showcaseTimer: null };
 
 async function displayTick() {
   let data;
@@ -118,78 +141,78 @@ async function displayTick() {
   renderBill(o, !prev || prev.code !== o.code);
 }
 
-function renderError(text) {
-  clearInterval(D.showcaseTimer);
-  $('#app').innerHTML = `<div class="empty enter">${ui3d('shield')}<p>${esc(text)}</p></div>`;
-}
+const sceneProps = () => `${prop('velvet_trees', 'd-tree')}${prop('coffee_house', 'd-house')}${prop('mascot_zebra', 'd-zebra')}
+  ${prop('chrome_star', 'd-star float')}${prop('bauble', 'd-ball float d2')}${prop('snowflake', 'd-flake float d3')}`;
 
 function renderShowcase() {
   clearInterval(D.showcaseTimer);
-  const drinks = S.menu.filter(m => m.category !== 'Еда');
+  const drinks = S.menu.filter((m) => m.category !== 'Еда');
   const list = drinks.length ? drinks : S.menu;
   D.view = 'showcase';
-  D.showcaseI = Math.max(0, list.findIndex(m => iconName(m) === 'cappuccino'));
+  D.showcaseI = Math.max(0, list.findIndex((m) => iconName(m) === 'cappuccino'));
   $('#app').innerHTML = `
     <section class="display showcase">
-      <div class="left" id="displayProduct"></div>
-      <div class="right intro">
-        ${header('')}
-        <h1>Кофе за ZEC</h1>
-        <p class="lead">Скажите бариста, что приготовить. Здесь появится QR-код для оплаты.</p>
-        <div class="perks">
-          <div class="perk">${ui3d('shield')}<div><b>Приватная оплата</b><span>Сумма и адрес скрыты в блокчейне</span></div></div>
-          <div class="perk">${ui3d('zec_coin')}<div><b>${S.rate ? `1 ZEC ≈ ${money(S.rate)}` : 'Фиксированный курс'}</b><span>Курс не изменится до конца действия счёта</span></div></div>
+      <div class="d-copy">
+        <div class="d-top">${brand()}${rateChip()}</div>
+        <h1 class="poster enter">Зимний кофе<br>за <em>ZEC</em></h1>
+        <p class="lead enter-2">Скажите бариста, что приготовить. QR для оплаты появится здесь.</p>
+        <div class="perks enter-3">
+          <span class="pill-w">${svg('shield', 20)}Приватная оплата</span>
+          <span class="pill-w">${svg('clock', 20)}Курс замораживаем на 15 минут</span>
         </div>
       </div>
+      <div class="d-feature" id="displayProduct"></div>
+      <div class="d-scene" aria-hidden="true">${sceneProps()}</div>
+      ${driftEdge()}
     </section>`;
-  const show = dir => {
+  const show = (dir) => {
     const it = list[D.showcaseI];
     const mount = $('#displayProduct');
-    mount.innerHTML = it ? `${portal(it, 'showcase', list.length > 1, dir)}
-      <div class="showcase-name"><b>${esc(it.name)}</b><strong class="num">${money(it.price_fiat)}</strong></div>
-      <div class="dots">${list.map((_, i) => `<i class="${i === D.showcaseI ? 'on' : ''}"></i>`).join('')}</div>`
-      : ui3d('vault', 'empty-gift', 'preview');
+    mount.innerHTML = it ? `<div class="feature pearl">${cutout(it, 'showcase', { arrows: list.length > 1, direction: dir })}
+        <div class="f-info"><div><h2>${esc(it.name)}</h2><span class="muted num">${zecOf(it.price_fiat) ? `≈ ${zecOf(it.price_fiat)} ZEC` : ''}</span></div>${fiatAmount(it.price_fiat, sym())}</div></div>
+      <div class="dots">${list.map((_, i) => `<i class="${i === D.showcaseI ? 'on' : ''}"></i>`).join('')}</div>` : '';
   };
-  const advance = dir => {
+  const advance = (dir) => {
     if (document.hidden || D.view !== 'showcase' || !list.length) return;
     D.showcaseI = (D.showcaseI + dir + list.length) % list.length;
     show(dir);
   };
-  $('#displayProduct').addEventListener('click', e => {
+  $('#displayProduct').addEventListener('click', (e) => {
     if (e.target.closest('button')) advance(e.target.closest('[data-prev]') ? -1 : 1);
   });
   show(1);
-  if (list.length > 1) D.showcaseTimer = setInterval(() => {
-    if (!motion.matches) advance(1);
-  }, 6500);
+  if (list.length > 1) D.showcaseTimer = setInterval(() => { if (!motion.matches) advance(1); }, 6500);
 }
 
 function renderBill(o, isNew) {
   clearInterval(D.showcaseTimer);
-  const it = mainItem(o);
-  const lines = o.items.map((i) => `<div class="line">${iconHtml(i, esc)}<span class="n">${esc(i.name)} <span class="muted">× ${i.qty}</span></span><span class="p num">${money(i.price_fiat * i.qty)}</span></div>`).join('');
-  const amount = o.phase === 'underpaid'
-    ? `<div><div class="zec num">${esc(o.remaining_zec)}<small>ZEC</small></div><div class="muted">осталось доплатить · получено ${esc(o.seen_zec)} ZEC</div></div>`
-    : `<div><div class="zec num">${esc(o.amount_zec)}<small>ZEC</small></div></div>`;
-  const conf = o.phase === 'confirming' ? `<div class="progress"><i style="width:${Math.max(12, (Math.min(o.confirmations, o.min_conf) / Math.max(1, o.min_conf)) * 100)}%"></i></div>` : '';
+  const lines = o.items.map((i) => `<div class="line">${iconHtml(i, esc)}<span class="n">${esc(i.name)}<small>× ${i.qty}</small></span><span class="p num">${money(i.price_fiat * i.qty)}</span></div>`).join('');
+  const zec = o.phase === 'underpaid' ? o.remaining_zec : o.amount_zec;
+  const sub = o.phase === 'underpaid'
+    ? `осталось доплатить · получено ${esc(o.seen_zec)} ZEC`
+    : `${money(o.total_fiat)} · курс 1 ZEC = ${money(o.rate)}`;
   const help = o.phase === 'confirming'
-    ? '<b>Платёж уже в сети</b><span>Ждём подтверждение блоком, обычно 1–2 минуты. Можно забирать кофе, касса сама отметит оплату.</span>'
-    : `<b>Наведите камеру кошелька</b><span>Сумма и код заказа подставятся сами. Курс зафиксирован. 1 ZEC = ${money(o.rate)}.</span><div class="wallets"><span>Zashi</span><span>Zingo</span><span>Ywallet</span></div>`;
+    ? '<h3>Платёж уже в сети</h3><p>Ждём подтверждение блоком, обычно 1–2 минуты. Можно забирать кофе.</p>'
+    : '<h3>Наведите камеру кошелька</h3><p>Сумма и код заказа подставятся сами</p><div class="wallets"><span>Zashi</span><span>Zingo</span><span>Ywallet</span></div>';
   D.view = 'bill';
   $('#app').innerHTML = `
     <section class="display billing">
-      <div class="left">
-        ${portal(it, 'bill')}
-        <div class="showcase-name"><b>${esc(it?.name || S.cafe.name)}</b></div>
+      <div class="d-copy">
+        <div class="d-top">${brand()}${statusPill(o)}</div>
+        <div class="amount-card pearl ${isNew ? 'enter' : ''}">
+          <span class="cap">К оплате · ${esc(o.code)}</span>
+          ${zecAmount(zec)}
+          <span class="muted num">${sub}</span>
+          ${o.phase === 'confirming' ? progressHtml(o) : ''}
+          <div class="items">${lines}${o.tip_fiat ? `<div class="line tip"><span class="n">Чаевые бариста</span><span class="p num">${money(o.tip_fiat)}</span></div>` : ''}</div>
+        </div>
+        ${cluster('bill-cluster')}
       </div>
-      <div class="right bill glass ${isNew ? 'enter-2' : ''}">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">${statusPill(o)}<span class="muted mono">${esc(o.code)}</span></div>
-        <div class="items">${lines}</div>
-        ${o.tip_fiat ? `<div class="line"><span class="n muted">Чаевые бариста</span><span class="p num">${money(o.tip_fiat)}</span></div>` : ''}
-        <div class="sum">${amount}<div class="fiat num">${money(o.total_fiat)}</div></div>
-        ${conf}
-        <div class="qr-wrap">${qrHtml(o)}<div class="qr-help">${help}${SHIELD}</div></div>
+      <div class="d-pay">
+        <div class="pearl bubble qr-bubble ${isNew ? 'enter-2' : ''}">${qrHtml(o)}${help}${SHIELD}</div>
+        ${prop('mascot_peek', 'mascot-peek d-peek')}
       </div>
+      ${driftEdge()}
     </section>`;
 }
 
@@ -199,21 +222,23 @@ function renderThanks(o, fresh) {
   D.view = 'thanks';
   $('#app').innerHTML = `
     <section class="display payment-success">
-      <div class="left">${portal(it, fresh ? 'brew' : 'ready')}</div>
-      <div class="right thanks">
-        <div class="check pop">${svg('check', 44)}</div>
-        <h2 class="enter">Оплачено!<br>Спасибо</h2>
-        <p class="lead">Номер вашего заказа</p>
-        <div class="code num">${esc(o.code)}</div>
-        ${SHIELD}
+      <div class="d-feature"><div class="feature pearl tall">${cutout(it, fresh ? 'brew' : 'ready')}</div></div>
+      <div class="d-copy thanks">
+        <div class="d-top">${brand()}${statusPill(o)}</div>
+        <h1 class="poster enter">Оплачено!<br><em>Спасибо</em></h1>
+        <p class="lead enter-2">Номер вашего заказа</p>
+        <div class="code-pill num pop">${esc(o.code)}</div>
+        <div class="enter-3">${SHIELD}</div>
       </div>
+      <div class="d-scene" aria-hidden="true">${prop('velvet_trees', 'd-tree')}${prop('chrome_star', 'd-star float')}${prop('snowflake', 'd-flake float d3')}</div>
+      ${driftEdge()}
     </section>`;
 }
 
 // =====================================================================
 // САМОЗАКАЗ С ТЕЛЕФОНА
 // =====================================================================
-const O = { cat: 'Все', i: 0, cart: new Map(), tipPct: 0, step: 'menu', poll: null, saved: null };
+const O = { cat: 'Все', i: 0, cart: new Map(), tipPct: 0, step: 'menu', poll: null, saved: null, dir: 0 };
 const SAVE_KEY = 'zb.self';
 
 const visible = () => S.menu.filter((m) => O.cat === 'Все' || m.category === O.cat);
@@ -239,61 +264,76 @@ async function orderBoot() {
   if (tg) {
     tg.ready();
     tg.expand();
-    tg.setHeaderColor?.('#eaf3ff');
-    tg.setBackgroundColor?.('#eaf3ff');
+    tg.setHeaderColor?.('#0b33e0');
+    tg.setBackgroundColor?.('#0b33e0');
+    tg.setBottomBarColor?.('#f3f6ff');
   }
   // Если заказ уже создан (перезагрузили страницу), продолжаем с него.
   try { O.saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch { O.saved = null; }
   if (O.saved?.code) return resumeOrder();
-  O.i = Math.max(0, S.menu.findIndex(m => iconName(m) === 'cappuccino'));
+  O.i = Math.max(0, S.menu.findIndex((m) => iconName(m) === 'cappuccino'));
   renderMenu();
 }
 
-function header(sub) {
-  return `<header><img src="/assets/logo.png" alt="" /><div class="t"><b>${esc(S.cafe.name)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>${network()}</header>`;
+function screen(cls, html, dock = '') {
+  document.body.dataset.step = O.step;
+  $('#app').innerHTML = `<div class="order ${cls}">${html}</div>${dock ? `<div class="dock">${dock}</div>` : ''}`;
+  window.scrollTo(0, 0);
 }
 
 function renderMenu() {
   O.step = 'menu';
-  const cats = ['Все', ...new Set(S.menu.map(m => m.category))];
+  const cats = ['Все', ...new Set(S.menu.map((m) => m.category))];
   const items = visible();
   O.i = Math.min(O.i, Math.max(0, items.length - 1));
   const it = items[O.i];
   const q = it ? O.cart.get(it.id) || 0 : 0;
   const { sum, n } = cartSum();
   const previousScroll = $('#rail')?.scrollLeft || 0;
-  $('#app').innerHTML = `<div class="order ordering">
-    ${header('')}
-    <div class="cats">${cats.map(c => `<button data-cat="${esc(c)}" aria-pressed="${c === O.cat}">${esc(c)}</button>`).join('')}</div>
-    ${it ? portal(it, 'menu', items.length > 1, O.dir || 1) : ''}
-    <div class="picked">${it ? `<h2>${esc(it.name)}</h2>
-      <div class="price"><b class="num">${money(it.price_fiat)}</b>${S.rate ? `<span class="num">≈ ${(it.price_fiat / S.rate).toFixed(4)} ZEC</span>` : ''}</div>` : '<h2>Меню пусто</h2>'}
-    </div>
-    <div class="rail" id="rail">${items.map((m, i) => `<button data-i="${i}" aria-pressed="${i === O.i}" class="${i === O.i ? 'on' : ''}">
-      ${O.cart.get(m.id) ? `<span class="q">${O.cart.get(m.id)}</span>` : ''}${iconHtml(m, esc)}${esc(m.name)}</button>`).join('')}</div>
-  </div>
-  <div class="dock"><div class="row">
-    ${q ? `<span class="stepper"><button data-sub aria-label="Убрать">${svg('minus')}</button><span>${q}</span><button data-add aria-label="Добавить">${svg('plus')}</button></span>`
-      : `<button class="${n ? 'btn-glass' : 'btn-gold'}" data-add ${it ? '' : 'disabled'}>${svg('plus')} ${n ? 'Добавить' : 'Добавить в заказ'}</button>`}
-    ${n ? `<button class="btn-gold" data-cart>${svg('bag')} ${money(sum)}</button>` : ''}
-  </div></div>`;
+  const keepScroll = O.step === 'menu' ? window.scrollY : 0;
+  const cta = q
+    ? `<button class="cta" data-cart>Оформить заказ <span class="sum num">· ${money(sum)}</span></button>`
+    : `<button class="cta" data-add ${it ? '' : 'disabled'}>${svg('plus', 22)} Добавить <span class="sum num">· ${it ? money(it.price_fiat) : ''}</span></button>`;
+  screen('ordering', `
+    <section class="hero stage">
+      <div class="hero-top">${brand()}${rateChip()}</div>
+      <h1 class="poster">Зимний кофе<br>за <em>ZEC</em></h1>
+      ${prop('velvet_trees', 'h-tree')}${prop('mascot_zebra', 'h-zebra')}${prop('coffee_house', 'h-house')}
+      ${prop('chrome_star', 'h-star float')}${prop('bauble', 'h-ball float d2')}
+      ${driftEdge()}
+    </section>
+    <section class="sheet-area">
+      <div class="cats">${cats.map((c) => `<button class="pill-w" data-cat="${esc(c)}" aria-pressed="${c === O.cat}">${esc(c)}</button>`).join('')}</div>
+      ${it ? `<div class="feature pearl">
+        ${cutout(it, 'menu', { arrows: items.length > 1, direction: O.dir || 1 })}
+        <div class="f-info">
+          <div><h2>${esc(it.name)}</h2><span class="muted num">${zecOf(it.price_fiat) ? `≈ ${zecOf(it.price_fiat)} ZEC` : esc(it.category)}</span></div>
+          ${q ? `<span class="stepper"><button data-sub aria-label="Убрать">${svg('minus', 20)}</button><b class="num">${q}</b><button data-add aria-label="Добавить">${svg('plus', 20)}</button></span>`
+            : fiatAmount(it.price_fiat, sym())}
+        </div>
+      </div>` : '<div class="pearl empty-card"><h2>Меню пусто</h2></div>'}
+      <div class="sec-head"><h2>Меню<sup>${items.length}</sup></h2><span class="more">листайте ›</span></div>
+      <div class="rail" id="rail">${items.map((m, i) => `<button data-i="${i}" aria-pressed="${i === O.i}" class="tile ${i === O.i ? 'on' : ''}">
+        ${O.cart.get(m.id) ? `<span class="q num">${O.cart.get(m.id)}</span>` : ''}${iconHtml(m, esc)}<b>${esc(m.name)}</b><span class="num">${money(m.price_fiat)}</span></button>`).join('')}</div>
+    </section>`,
+  `${n ? `<button class="round light bag" data-cart aria-label="Корзина: ${n}">${svg('bag', 24)}<span class="badge num">${n}</span></button>` : ''}${cta}`);
+  window.scrollTo(0, keepScroll);
   const rail = $('#rail');
   rail.scrollLeft = previousScroll;
   const tile = $('.on', rail);
-  if (tile) rail.scrollTo({ left: tile.offsetLeft - (rail.clientWidth - tile.offsetWidth) / 2,
-    behavior: motion.matches || !O.dir ? 'instant' : 'smooth' });
+  if (tile) rail.scrollTo({ left: tile.offsetLeft - (rail.clientWidth - tile.offsetWidth) / 2, behavior: motion.matches || !O.dir ? 'instant' : 'smooth' });
   const selected = $('.cats [aria-pressed=true]');
-  selected.parentElement.scrollLeft = selected.offsetLeft - (selected.parentElement.clientWidth - selected.offsetWidth) / 2;
+  if (selected) selected.parentElement.scrollLeft = selected.offsetLeft - (selected.parentElement.clientWidth - selected.offsetWidth) / 2;
   const windowEl = $('#portal');
   if (!windowEl) return;
   let x0;
-  windowEl.addEventListener('pointerdown', e => {
+  windowEl.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
     x0 = e.clientX;
     windowEl.setPointerCapture(e.pointerId);
   });
   windowEl.addEventListener('pointercancel', () => { x0 = null; });
-  windowEl.addEventListener('pointerup', e => {
+  windowEl.addEventListener('pointerup', (e) => {
     if (x0 == null) return;
     const dx = e.clientX - x0;
     x0 = null;
@@ -318,10 +358,10 @@ document.addEventListener('click', async (e) => {
   const it = items[O.i];
   if (t.matches('[data-prev]')) return step(-1);
   if (t.matches('[data-next]')) return step(1);
-  if (t.dataset.cat) { O.cat = t.dataset.cat; O.i = 0; return renderMenu(); }
+  if (t.dataset.cat) { O.cat = t.dataset.cat; O.i = 0; O.dir = 0; return renderMenu(); }
   if (t.dataset.i != null) { const ni = Number(t.dataset.i); O.dir = ni >= O.i ? 1 : -1; O.i = ni; vibrate(8); return renderMenu(); }
-  if (t.matches('[data-add]') && it) { O.cart.set(it.id, Math.min(20, (O.cart.get(it.id) || 0) + 1)); vibrate(12); return O.step === 'cart' ? renderCart() : renderMenu(); }
-  if (t.matches('[data-sub]') && it) { const q = (O.cart.get(it.id) || 0) - 1; q > 0 ? O.cart.set(it.id, q) : O.cart.delete(it.id); vibrate(8); return renderMenu(); }
+  if (t.matches('[data-add]') && it) { O.cart.set(it.id, Math.min(20, (O.cart.get(it.id) || 0) + 1)); vibrate(12); O.dir = 0; return renderMenu(); }
+  if (t.matches('[data-sub]') && it) { const q = (O.cart.get(it.id) || 0) - 1; q > 0 ? O.cart.set(it.id, q) : O.cart.delete(it.id); vibrate(8); O.dir = 0; return renderMenu(); }
   if (t.matches('[data-cart]')) return renderCart();
   if (t.dataset.line) {
     const id = Number(t.dataset.line);
@@ -331,7 +371,7 @@ document.addEventListener('click', async (e) => {
     return cartSum().n ? renderCart() : renderMenu();
   }
   if (t.dataset.tip != null) { O.tipPct = Number(t.dataset.tip); vibrate(10); return renderCart(); }
-  if (t.matches('[data-back]')) return renderMenu();
+  if (t.matches('[data-back]')) { O.dir = 0; return renderMenu(); }
   if (t.matches('[data-checkout]')) return checkout(t);
   if (t.matches('[data-copy]')) {
     try { await navigator.clipboard.writeText(t.dataset.copy); toast('Скопировано'); } catch { toast('Не удалось скопировать'); }
@@ -346,6 +386,7 @@ document.addEventListener('click', async (e) => {
     O.saved = null;
     O.cart.clear();
     O.tipPct = 0;
+    O.dir = 0;
     S.order = null;
     return renderMenu();
   }
@@ -355,22 +396,22 @@ function tipFor(pct, sum) { return Math.round((sum * pct) / 100); }
 
 function renderCart() {
   O.step = 'cart';
-  const { sum } = cartSum();
+  const { sum, n } = cartSum();
   const tip = tipFor(O.tipPct, sum);
   const lines = S.menu.filter((m) => O.cart.get(m.id)).map((m) => `
-    <div class="line">${iconHtml(m, esc)}<div class="n">${esc(m.name)}<small class="num">${money(m.price_fiat * O.cart.get(m.id))}</small></div>
-      <span class="stepper"><button data-line="${m.id}" data-d="-1" aria-label="Убрать">${svg('minus', 18)}</button><span>${O.cart.get(m.id)}</span><button data-line="${m.id}" data-d="1" aria-label="Добавить">${svg('plus', 18)}</button></span></div>`).join('');
-  $('#app').innerHTML = `<div class="order">
-    ${header('Ваш заказ')}
-    <div class="sheet glass enter">
-      <h3>Заказ</h3>${lines}
-      <h3 style="margin-top:6px">Чаевые бариста</h3>
-      <div class="tips">${[0, 5, 10, 15].map((p) => `<button data-tip="${p}" class="${p === O.tipPct ? 'on' : ''}">${p ? `${p}%` : 'Нет'}<small class="num">${p ? money(tipFor(p, sum)) : '—'}</small></button>`).join('')}</div>
-      <div class="total"><span class="muted">Итого</span><div style="text-align:right"><b class="num">${money(sum + tip)}</b>${S.rate ? `<div class="muted num" style="font-size:13px">≈ ${((sum + tip) / S.rate).toFixed(4)} ZEC</div>` : ''}</div></div>
+    <div class="line">${iconHtml(m, esc)}<div class="n"><b>${esc(m.name)}</b><small class="num">${money(m.price_fiat * O.cart.get(m.id))}</small></div>
+      <span class="stepper"><button data-line="${m.id}" data-d="-1" aria-label="Убрать">${svg('minus', 18)}</button><b class="num">${O.cart.get(m.id)}</b><button data-line="${m.id}" data-d="1" aria-label="Добавить">${svg('plus', 18)}</button></span></div>`).join('');
+  screen('on-stage cart', `
+    <div class="bar"><button class="round sm" data-back aria-label="Назад к меню">${svg('back', 22)}</button><h1>Ваш заказ<sup class="num">${n}</sup></h1></div>
+    <div class="pearl sheet enter">
+      ${lines}
+      <div class="sec-head"><h2>Чаевые бариста</h2></div>
+      <div class="tips">${[0, 5, 10, 15].map((p) => `<button class="pill-w" data-tip="${p}" aria-pressed="${p === O.tipPct}">${p ? `${p}%` : 'Без'}<small class="num">${p ? money(tipFor(p, sum)) : '—'}</small></button>`).join('')}</div>
+      <div class="total"><span>Итого</span><div>${fiatAmount(sum + tip, sym())}${zecOf(sum + tip) ? `<div class="muted num">≈ ${zecOf(sum + tip)} ZEC</div>` : ''}</div></div>
     </div>
-    <p class="muted enter-2" style="text-align:center;font-size:13px;margin:14px 8px">Курс зафиксируется на 15 минут, когда вы нажмёте «Оплатить».</p>
-  </div>
-  <div class="dock"><div class="row"><button class="btn-glass" data-back aria-label="Назад">${svg('back')}</button><button class="btn-gold shine" data-checkout>Оплатить в ZEC</button></div></div>`;
+    <p class="note enter-2">Курс зафиксируется на 15 минут, когда вы нажмёте «Оплатить».</p>
+    ${prop('mascot_peek', 'mascot-peek dock-peek')}`,
+  `<button class="round" data-back aria-label="Закрыть">${svg('close', 24)}</button><button class="cta" data-checkout>Оплатить в ZEC</button>`);
 }
 
 async function checkout(btn) {
@@ -425,48 +466,50 @@ function renderOrderState(o) {
   if (o.status === 'paid') return renderReady(o, prev?.status !== 'paid');
   O.step = 'pay';
   const ended = o.status !== 'pending';
-  $('#app').innerHTML = `<div class="order">
-    ${header(`Заказ ${o.code}`)}
-    <div class="pay">
-      <div class="enter">${statusPill(o)}</div>
-      <div class="amount enter"><div class="zec num gold-text">${esc(o.phase === 'underpaid' ? o.remaining_zec : o.amount_zec)}<small>ZEC</small></div>
-        <div class="muted num">${money(o.total_fiat)}${o.tip_fiat ? ` · включая чаевые ${money(o.tip_fiat)}` : ''}</div></div>
-      <div class="enter-2">${qrHtml(o)}</div>
-      ${o.phase === 'confirming' ? `<div class="progress" style="width:80%"><i style="width:${Math.max(12, (Math.min(o.confirmations, o.min_conf) / Math.max(1, o.min_conf)) * 100)}%"></i></div>
-        <p class="muted" style="margin:0">Платёж уже в сети. Подойдите к баристе, заказ начнут готовить.</p>` : ''}
-      ${ended ? '' : `<div class="acts enter-3">
-        <a class="btn-gold shine" href="${esc(o.payment_uri)}">Открыть в кошельке</a>
-        <button class="btn-glass" data-copy="${esc(o.payment_uri)}">Ссылка</button>
-        <button class="btn-glass" data-copy="${esc(o.memo)}">Memo</button>
-      </div>`}
-      ${S.cafe.demo && o.status === 'pending' && o.phase !== 'confirming' ? `<button class="btn-violet" data-sim style="width:100%">${svg('flask')} Демо: я оплатил</button>` : ''}
-      ${ended ? '<button class="btn-gold" data-new style="width:100%">Новый заказ</button>' : ''}
-      <div class="enter-3">${SHIELD}</div>
-    </div></div>`;
+  const zec = o.phase === 'underpaid' ? o.remaining_zec : o.amount_zec;
+  const demo = S.cafe.demo && o.status === 'pending' && o.phase !== 'confirming';
+  screen('on-stage pay', `
+    <div class="bar center enter">${statusPill(o)}</div>
+    <div class="amount-card pearl enter">
+      ${zecAmount(zec)}
+      <span class="muted num">${o.phase === 'underpaid' ? `доплата · получено ${esc(o.seen_zec)} ZEC` : `≈ ${money(o.total_fiat)} · заказ ${esc(o.code)}`}</span>
+    </div>
+    ${cluster('pay-cluster')}
+    <div class="pearl bubble qr-bubble enter-2">
+      ${qrHtml(o)}
+      ${o.phase === 'confirming'
+        ? `${progressHtml(o)}<h3>Платёж уже в сети</h3><p>Подойдите к баристе, заказ начнут готовить.</p>`
+        : '<h3>Наведите камеру кошелька<br>или нажмите кнопку ниже</h3><p>Сумма и memo подставятся сами</p>'}
+      <div class="mini-acts">
+        <button class="pill-w" data-copy="${esc(o.memo)}">${svg('copy', 18)}Memo</button>
+        ${demo ? `<button class="pill-w demo" data-sim>${svg('flask', 18)}Демо: я оплатил</button>` : ''}
+      </div>
+    </div>
+    ${prop('mascot_peek', 'mascot-peek dock-peek')}`,
+  ended ? '<button class="cta" data-new>Новый заказ</button>'
+    : `<button class="round" data-copy="${esc(o.payment_uri)}" aria-label="Скопировать ссылку на оплату">${svg('link', 24)}</button><a class="cta" href="${esc(o.payment_uri)}">${svg('wallet', 22)} Открыть в кошельке</a>`);
 }
 
 function renderReady(o, fresh) {
   O.step = 'ready';
   const it = mainItem(o);
   const lines = o.items.map((i) => `<div class="r"><span>${esc(i.name)} × ${i.qty}</span><b class="num">${money(i.price_fiat * i.qty)}</b></div>`).join('');
-  $('#app').innerHTML = `<div class="order ready">
-    ${header('Оплачено')}
-    ${portal(it, fresh ? 'brew' : 'ready')}
-    <div class="brew-steps"><span class="done">Оплачено</span><span id="bs2" class="on">Готовим</span><span id="bs3">Код заказа</span></div>
-    <h2 id="readyTitle">Готовим ваш заказ</h2>
-    <div class="muted">Покажите код баристе</div>
-    <div class="code gold-text mono">${esc(o.code)}</div>
-    <div class="receipt glass">${lines}${o.tip_fiat ? `<div class="r"><span>Чаевые</span><b class="num">${money(o.tip_fiat)}</b></div>` : ''}
-      <div class="r" style="border-top:1px solid var(--line);padding-top:8px"><span>Итого</span><b class="num">${money(o.total_fiat)} · ${esc(o.amount_zec)} ZEC</b></div>
+  screen('on-stage ready', `
+    <div class="feature pearl">${cutout(it, fresh ? 'brew' : 'ready')}</div>
+    <h1 class="poster" id="readyTitle">Оплачено!<br><em>Готовим</em></h1>
+    <div class="brew-steps"><span class="done">Оплачено</span><span id="bs2" class="on">Готовим</span><span id="bs3">Заберите</span></div>
+    <div class="code-pill num">${esc(o.code)}</div>
+    <p class="note">Покажите код баристе</p>
+    <div class="receipt pearl">${lines}${o.tip_fiat ? `<div class="r"><span>Чаевые</span><b class="num">${money(o.tip_fiat)}</b></div>` : ''}
+      <div class="r total-r"><span>Итого</span><b class="num">${money(o.total_fiat)} · ${esc(o.amount_zec)} ZEC</b></div>
       <div class="r"><span>Курс</span><b class="num">1 ZEC = ${money(o.rate)}</b></div>
-      <div style="padding-top:6px">${SHIELD}</div></div>
-  </div>
-  <div class="dock"><div class="row"><button class="btn-glass" data-new>Заказать ещё</button></div></div>`;
+      <div class="r">${SHIELD}</div></div>`,
+  '<button class="cta" data-new>Заказать ещё</button>');
   const done = () => {
     $('#bs2')?.classList.replace('on', 'done');
     $('#bs3')?.classList.add('on');
     const h = $('#readyTitle');
-    if (h) h.textContent = 'Заказ оплачен';
+    if (h) h.innerHTML = 'Готово!<br><em>Заберите</em>';
   };
   clearInterval(O.poll);
   if (!fresh || motion.matches) return done();
@@ -479,7 +522,7 @@ function renderReady(o, fresh) {
 }
 
 // =====================================================================
-if (!TOKEN) renderError('Откройте экран по ссылке из кассы: Настройки → Экран клиента.');
+if (!TOKEN) renderError('Откройте экран по ссылке из кассы: Настройки → Экран гостя.');
 else if (MODE === 'order') orderBoot();
 else {
   displayTick();

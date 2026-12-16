@@ -1,16 +1,20 @@
 // ZecBrew Mini App — касса кофейни. Без сборки и фреймворков.
 import { iconHtml, ui3d, svg, initTelegram } from '/icons.js';
+import { prop, star, driftEdge, dashes, snow, zecAmount } from '/winter.js';
 
 const tg = await initTelegram();
 const inTg = Boolean(tg?.initData);
 if (tg) {
   tg.ready();
   tg.expand();
-  tg.setHeaderColor?.('#edf4ff');
-  tg.setBackgroundColor?.('#edf4ff');
-  tg.setBottomBarColor?.('#edf4ff');
+  tg.setHeaderColor?.('#0b33e0');
+  tg.setBackgroundColor?.('#f3f6ff');
+  tg.setBottomBarColor?.('#f3f6ff');
 }
 document.documentElement.classList.toggle('no-tg', !inTg);
+// Синее небо со снегом за шапкой кассы; на счёте оно растягивается на весь экран.
+document.body.insertAdjacentHTML('afterbegin', `<div class="till-sky stage" aria-hidden="true">${dashes([[8, 30], [70, 18], [88, 52], [44, 66]])}${snow(22)}
+  ${prop('velvet_trees', 'sky-tree')}${prop('chrome_star', 'sky-star float')}${prop('bauble', 'sky-ball float d2')}${prop('snowflake', 'sky-flake float d3')}${driftEdge()}</div>`);
 
 // ---------- утилиты ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -197,7 +201,7 @@ $('#devbar').addEventListener('click', (e) => {
 
 function go(tab) {
   stopTimers();
-  document.body.classList.remove('on-pos');
+  document.body.classList.remove('on-pos', 'on-invoice');
   state.tab = tab;
   state.order = null;
   back.hide();
@@ -351,9 +355,9 @@ function renderCart() {
       </div>
       <div class="cart-total"><span>Итого</span><b class="num">${money(sum)}</b></div>
       <div class="cell" id="rateCell"></div>
-      <button class="btn-gold checkout-wide" data-checkout>Выставить счёт ${svg('arrow', 20)}</button>`
+      <button class="cta checkout-wide" data-checkout>Выставить счёт ${svg('arrow', 20)}</button>`
     : `<div class="cart-empty">
-         <div class="gift-stage">${ui3d('vault', 'present')}${svg('sparkle', 31)}${svg('sparkle', 19)}${svg('sparkle', 16)}</div>
+         <div class="gift-stage">${prop('gift_zec', 'gift float')}${star(34)}${star(20)}${star(16)}${prop('zec_coin', 'coin float d2')}</div>
          <b>Заказ пока пуст</b><p>Выберите напиток или десерт в меню</p>
        </div>`}
   `;
@@ -470,25 +474,28 @@ function renderInvoice() {
   const canAct = ['owner', 'barista'].includes(state.role);
   const itemsHtml = o.items.map((i) => `<div class="cell"><div class="body"><div class="label">${esc(i.name)} <span class="hint">× ${i.qty}</span></div></div><span class="val">${money(i.price_fiat * i.qty)}</span></div>`).join('');
 
+  document.body.classList.add('on-invoice');
+  const backBtn = inTg ? '' : `<button class="round sm light back" data-back aria-label="Назад">${svg('back', 22)}</button>`;
   if (o.status === 'paid') {
+    const fresh = Date.now() - new Date(o.paid_at) < 20_000;
     const receipt = view(`
-      ${inTg ? '' : `<button class="back" data-back>${svg('back', 18)} Назад</button>`}
+      ${backBtn}
       <div class="invoice paid-invoice">
         <section class="success">
-          <div class="vault-wrap">
-            ${ui3d('vault', 'vault', 'paid')}
+          <div class="vault-wrap pearl">
+            <div class="window" aria-hidden="true"></div>
+            ${ui3d('vault', 'vault', fresh ? 'paid' : 'ready')}
             <div class="check">${svg('check', 30)}</div>
           </div>
-          <h1>Заказ оплачен</h1>
-          <div class="hint">${esc(o.code)} · ${time(o.paid_at)}</div>
-          <div class="amount"><div class="zec">${esc(o.seen_zec)}<small>ZEC</small></div><div class="fiat">${money(o.total_fiat)}</div></div>
+          <h1 class="poster">Оплачено!</h1>
+          <div class="amount pearl">${zecAmount(o.seen_zec)}<div class="fiat num">${money(o.total_fiat)} · ${esc(o.code)} · ${time(o.paid_at)}</div></div>
         </section>
         <section class="invoice-details">
           ${alertHtml(o)}
           <div class="section-title">Детали заказа</div>
           <div class="section">${itemsHtml}${o.tip_fiat ? `<div class="cell"><div class="body"><div class="label">Чаевые</div></div><span class="val">${money(o.tip_fiat)}</span></div>` : ''}</div>
           ${paymentsHtml(o)}
-          <div class="privacy">${svg('shield', 21)}<span>Сумма и отправитель скрыты в блокчейне</span></div>
+          <div class="privacy"><span class="shield-badge"><img src="/assets/fx/shield.webp" alt="" />Сумма и отправитель скрыты в блокчейне</span></div>
         </section>
       </div>
     `);
@@ -504,32 +511,36 @@ function renderInvoice() {
   const pill = pending ? countdownText() : ph.text;
   const payable = pending && o.phase !== 'confirming';
   const amountHtml = o.phase === 'underpaid'
-    ? `<div class="zec">${esc(o.remaining_zec)}<small>ZEC</small></div>
+    ? `${zecAmount(o.remaining_zec)}
        <div class="fiat">доплата ≈ ${money(o.remaining_fiat)} · получено ${esc(o.seen_zec)} из ${esc(o.amount_zec)} ZEC</div>
-       <div class="fiat" style="font-size:13px">по курсу счёта 1 ZEC = ${money(o.rate)}</div>`
-    : `<div class="zec">${esc(o.amount_zec)}<small>ZEC</small></div>
+       <div class="fiat small">по курсу счёта 1 ZEC = ${money(o.rate)}</div>`
+    : `${zecAmount(o.amount_zec)}
        <div class="fiat">${money(o.total_fiat)} · 1 ZEC = ${money(o.rate)}</div>
-       <div class="fiat" style="font-size:13px">курс зафиксирован до ${time(o.expires_at)}</div>`;
+       <div class="fiat small">курс зафиксирован до ${time(o.expires_at)}</div>`;
   const hint = o.phase === 'confirming'
     ? 'Платёж уже в сети. Ждём подтверждение блоком — обычно 1–2 минуты.'
     : o.phase === 'underpaid'
       ? 'QR содержит сумму доплаты и тот же код заказа.'
       : 'Отсканируйте в Zashi, Zingo или Ywallet. Сумма и memo подставятся сами.';
   const el = view(`
-    ${inTg ? '' : `<button class="back" data-back>${svg('back', 18)} Назад</button>`}
+    ${backBtn}
     <div class="invoice">
       <section class="payment">
-      <div class="center"><span id="countdown" class="pill ${ph.pill}">${pill}</span></div>
-      <div class="amount">${amountHtml}</div>
-      <div class="qr-card ${payable ? '' : 'dim'}"><img src="${o.qr}" alt="QR-код оплаты" /></div>
-      <p class="center hint" style="margin:8px 24px 0">${hint}</p>
+      <div class="center"><span class="pill ${ph.pill}"><i class="dot"></i><span id="countdown">${pill}</span></span></div>
+      <div class="amount pearl">${amountHtml}</div>
+      <div class="cluster pay-cluster" aria-hidden="true">${prop('velvet_trees', 'c-tree')}${prop('gift_zec', 'c-gift float d3')}${prop('chrome_star', 'c-star float')}${prop('candy_cane', 'c-cane float d2')}${prop('snowflake', 'c-flake float d2')}${prop('zec_coin', 'c-coin float')}</div>
+      <div class="qr-bubble pearl bubble">
+        <div class="qr-card ${payable ? '' : 'dim'}"><img src="${o.qr}" alt="QR-код оплаты" /></div>
+        <p>${hint}</p>
+      </div>
+      ${prop('mascot_peek', 'mascot-peek till-peek')}
       </section>
       <section class="invoice-details">
       ${alertHtml(o)}
       <div class="actions">
-        <a class="btn" href="${esc(o.payment_uri)}">${svg('wallet')}В кошельке</a>
-        <button class="btn" data-copy="${esc(o.payment_uri)}" data-label="Ссылка на оплату скопирована">${svg('link')}Ссылка</button>
-        <button class="btn" data-copy="${esc(o.address)}" data-label="Адрес скопирован">${svg('copy')}Адрес</button>
+        <a class="pill-w" href="${esc(o.payment_uri)}">${svg('wallet', 20)}В кошельке</a>
+        <button class="pill-w" data-copy="${esc(o.payment_uri)}" data-label="Ссылка на оплату скопирована">${svg('link', 20)}Ссылка</button>
+        <button class="pill-w" data-copy="${esc(o.address)}" data-label="Адрес скопирован">${svg('copy', 20)}Адрес</button>
       </div>
       <div class="section">
         <button class="cell tap" data-copy="${esc(o.code)}"><div class="body"><div class="label">Заказ</div></div><span class="val"><b>${esc(o.code)}</b></span></button>

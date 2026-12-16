@@ -52,7 +52,11 @@ Also built **before** the event, in the commits right after the baseline (16 Dec
   three.js scene (glass cup with drink layers, golden stirrer, steam, ZEC coins falling into the cup);
 - **self-order from the guest's phone** (`/customer?mode=order`): pick a drink in the 3D "cutout", tips 0–15 %,
   pay with ZEC, watch the drink being prepared; secret per-cafe link with rotation, rate limit, HMAC key per order;
-- `/screen` bot command (table QR), tips and order source in the database, tests for the public API.
+- `/screen` bot command (table QR), tips and order source in the database, tests for the public API;
+- live three.js models instead of flat icons (`web/3d`: drinks, pastries, ZEC coin, glass gift with coin physics on
+  payment), one shared WebGL canvas for all 3D slots on a page;
+- "Winter" redesign of all three surfaces (`web/theme.css`, `web/winter.js`): blue stage with bokeh and snow, pearl
+  cards, white pills, large amounts, and festive 3D props and a zebra mascot rendered with Codex (`web/assets/fx`).
 
 Built **during** Build Weekend (19–20 Dec): see commits after the baseline commit.
 <!-- TODO: перед сабмитом перечислите здесь, что сделано за выходные (тема Wallet/Kaspi, экран клиента, чаевые, testnet-прогон…). -->
@@ -64,7 +68,7 @@ external `zcash-devtool` binary (MIT/Apache-2.0), which is called as a separate 
 
 <!-- TODO: проверьте и поправьте под то, как было на самом деле. -->
 AI assistants (Claude, Codex) were used: Codex generated the logo images (`prompts.json` in the design folder) and the
-3D icons in `web/assets/3d`,
+3D icons in `web/assets/3d`, the festive 3D props and mascot in `web/assets/fx` (prompts in `web/assets/fx/manifest.json`),
 and an AI coding assistant wrote a large share of the code and documentation from the author's specs. The author
 designed the product, the role/key model and the payment flow, reviewed and tested all code, and can explain
 any part of it.
