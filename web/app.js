@@ -259,7 +259,7 @@ function renderDevbar() {
   if (inTg || !state.me?.cafe.dev) return (bar.hidden = true);
   const cur = localStorage.getItem('zb.dev') || '1002';
   bar.hidden = false;
-  bar.innerHTML = `<span>Роль в демо</span>${DEV_USERS.map((u) => `<button aria-pressed="${u.id === cur}" data-dev="${u.id}" class="${u.id === cur ? 'on' : ''}">${u.label}</button>`).join('')}`;
+  bar.innerHTML = `<span>${isTrial() ? 'Роль в демо' : 'Локальная роль'}</span>${DEV_USERS.map((u) => `<button aria-pressed="${u.id === cur}" data-dev="${u.id}" class="${u.id === cur ? 'on' : ''}">${u.label}</button>`).join('')}`;
 }
 $('#devbar').addEventListener('click', (e) => {
   const b = e.target.closest('[data-dev]');
@@ -978,7 +978,7 @@ function paymentsHtml(o) {
   }
   return `<div class="section-title">Поступления</div><div class="section">${o.payments.map((p) => `
     <button class="cell tap" data-copy="${esc(p.txid)}" data-label="txid скопирован">
-      <div class="body"><div class="label">${zecLabel(p.zec)} ${unit()} <span class="hint">· ${esc(p.pool)}${p.match === 'amount' ? ' · по сумме' : ''}</span></div>
+      <div class="body"><div class="label">${zecLabel(p.zec)} ${unit()} <span class="hint">· ${esc(p.pool)}${p.match === 'address' ? ' · по адресу заказа' : p.match === 'memo' ? ' · по коду заказа' : p.match === 'amount' ? ' · по сумме' : ''}</span></div>
       <div class="desc mono">${esc(short(p.txid, 10, 8))}</div></div>
       <span class="val">${p.confirmations ? `${p.confirmations} подтв.` : 'мемпул'}</span></button>`).join('')}</div>`;
 }
@@ -1476,7 +1476,7 @@ async function renderReport() {
     <div class="section">${rep.unmatched.map((p) => `
       <button class="cell tap" data-copy="${esc(p.txid)}" data-label="txid скопирован"><div class="body"><div class="label">${zecLabel(p.zec)} ${unit()}</div>
         <div class="desc">memo: ${esc(p.memo || '—')}</div></div><span class="val">${dateTime(p.seen_at)}</span></button>`).join('')}</div>
-    <p class="section-foot">Пришли без кода заказа и не совпали по сумме. Например, чаевые или ошибка клиента.</p>` : ''}
+    <p class="section-foot">Касса не смогла сопоставить эти поступления с заказами. Проверьте их вручную.</p>` : ''}
     <div class="section-title">Платежи</div>
     <div class="section">${rep.payments.slice(0, 50).map((p) => `
       <button class="cell tap" data-copy="${esc(p.txid)}" data-label="txid скопирован"><div class="body"><div class="label">${esc(p.code)}</div><div class="desc mono">${esc(short(p.txid, 10, 6))}</div></div>
