@@ -1,12 +1,5 @@
-// Провайдер платежей на view-only кошельке zcash-devtool (https://github.com/zcash/zcash-devtool).
-//
-// Как это работает:
-//   1. Кошелёк создаётся один раз из UFVK кассы: `wallet init-fvk` (spend-ключа нет, тратить нельзя).
-//   2. Каждые SYNC_MS касса запускает `wallet sync`: кошелёк скачивает компактные блоки с lightwalletd
-//      и сам расшифровывает ноты ключом просмотра. Ключ не покидает машину кассы.
-//   3. Касса читает результат напрямую из SQLite кошелька (представления v_tx_outputs / v_transactions
-//      библиотеки zcash_client_sqlite) — без разбора текстового вывода.
-//   4. Подтверждения = вершина цепочки (GetLatestBlock у lightwalletd) − высота блока + 1.
+// View-only backend: compact blocks → local decryption → full transaction memos.
+// No private key or UFVK is sent to lightwalletd. The server sees requests for txids.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,97 +7,178 @@ import { DatabaseSync } from 'node:sqlite';
 import { decodeMemo } from './watcher.js';
 
 const POOL = { 0: 'transparent', 2: 'sapling', 3: 'orchard' };
-
 export const txidHex = (bytes) => Buffer.from(bytes).reverse().toString('hex');
 
-/** Полученные кассой выходы (не сдача и не наши же переводы). */
-export function readWalletNotes(dbFile) {
-  const db = new DatabaseSync(dbFile, { readOnly: true });
-  try {
-    const rows = db
-      .prepare(
-        `SELECT o.txid, o.output_pool, o.output_index, o.value, o.memo,
-                MAX(t.mined_height) AS mined_height, MAX(COALESCE(t.expired_unmined, 0)) AS expired
-         FROM v_tx_outputs o
-         JOIN v_transactions t ON t.txid = o.txid
-         WHERE o.to_account_uuid IS NOT NULL
-           AND o.from_account_uuid IS NULL
-           AND COALESCE(o.is_change, 0) = 0
-         GROUP BY o.txid, o.output_pool, o.output_index`,
-      )
-      .all();
-    return rows
-      .filter((r) => !r.expired)
-      .map((r) => ({
-        txid: txidHex(r.txid),
-        pool: POOL[r.output_pool] ?? String(r.output_pool),
-        index: Number(r.output_index),
-        zat: Number(r.value),
-        memo: decodeMemo(r.memo),
-        height: r.mined_height == null ? null : Number(r.mined_height),
-      }));
-  } finally {
-    db.close();
+export function assertViewOnly(db, ufvk) {
+  const account = db.prepare(`
+    SELECT count(*) AS total,
+      sum(account_kind = 1 AND has_spend_key = 0 AND ufvk = ?) AS matches
+    FROM accounts`).get(ufvk || '');
+  if (!ufvk || account.total !== 1 || account.matches !== 1) {
+    throw new Error('Ожидается один view-only аккаунт с указанным ZCASH_UFVK');
   }
 }
 
-function run(bin, args, { timeoutMs }) {
+const withWalletLock = (_, task) => task();
+
+function inspect(dbFile, ufvk, select) {
+  const db = new DatabaseSync(dbFile, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 3000; BEGIN');
+    assertViewOnly(db, ufvk);
+    return select(db);
+  } finally { db.close(); }
+}
+
+function incoming(db) {
+  // Obtain the *stored* UA of this receiver. Neither a shared memo nor an
+  // amount is evidence that a note was sent to a particular order's address.
+  const rows = db.prepare(`
+    SELECT o.txid, o.output_pool, o.output_index, o.value, o.memo, t.mined_height, a.address
+    FROM v_tx_outputs o
+    JOIN v_transactions t ON t.txid = o.txid AND t.account_uuid = o.to_account_uuid
+    JOIN v_received_outputs r ON r.transaction_id = o.transaction_id
+      AND r.pool = o.output_pool AND r.output_index = o.output_index
+    JOIN accounts c ON c.id = r.account_id AND c.uuid = o.to_account_uuid
+    LEFT JOIN addresses a ON a.id = r.address_id AND a.account_id = r.account_id AND a.key_scope = 0
+    WHERE o.from_account_uuid IS NULL AND COALESCE(o.is_change, 0) = 0
+      AND COALESCE(t.expired_unmined, 0) = 0
+    ORDER BY o.txid, o.output_pool, o.output_index`).all();
+  return rows.map((r) => {
+    if (r.txid?.length !== 32 || !Number.isSafeInteger(r.value) || r.value < 0 ||
+        !Number.isSafeInteger(r.output_index) || r.output_index < 0 ||
+        (r.mined_height != null && (!Number.isSafeInteger(r.mined_height) || r.mined_height <= 0))) {
+      throw new Error('Некорректная нота в кошельке');
+    }
+    return {
+      txid: txidHex(r.txid), pool: POOL[r.output_pool] ?? String(r.output_pool),
+      index: r.output_index, zat: r.value, memo: decodeMemo(r.memo), height: r.mined_height,
+      address: r.address,
+    };
+  });
+}
+
+export function readWalletState(dbFile, ufvk) {
+  return inspect(dbFile, ufvk, (db) => ({
+    height: db.prepare('SELECT MAX(height) AS h FROM blocks').get().h,
+    notes: incoming(db),
+  }));
+}
+
+export function readWalletNotes(dbFile, ufvk) {
+  return inspect(dbFile, ufvk, incoming);
+}
+
+// A public TxID alone does not establish that the café received this payment.
+export function verifyPaidOutput(file, txid, tx, notes, tip, minConf) {
+  if (!tx) throw new Error('Транзакция отсутствует в основной цепочке этой сети');
+  if (!tx.height || tip - tx.height + 1 < minConf) throw new Error('Недостаточно подтверждений в сети');
+  const matching = notes.filter((n) => n.txid === txid && n.height === tx.height && n.address);
+  if (!matching.length) throw new Error('Нет входящей ноты с таким txid и высотой у кассы. Дождитесь sync.');
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const paid = db.prepare(`SELECT 1 FROM payments p JOIN orders o ON o.id = p.order_id
+      WHERE p.txid = ? AND p.pool = ? AND p.output_index = ? AND p.zat = ? AND p.height = ?
+        AND p.confirmations >= ? AND o.address = ? AND o.status = 'paid'`);
+    if (!matching.some((n) => paid.get(n.txid, n.pool, n.index, n.zat, n.height, minConf, n.address))) {
+      throw new Error('Выход получен, но соответствующий заказ ещё не отмечен «Оплачено».');
+    }
+  } finally { db.close(); }
+}
+
+export function requireDevtool(z, testnet = false) {
+  if (z.provider !== 'devtool' || !['main', 'test'].includes(z.network) || (testnet && z.network !== 'test')) {
+    throw new Error('Проверьте PAYMENT_PROVIDER=devtool и ZCASH_NETWORK' + (testnet ? '=test в env.testnet' : ''));
+  }
+  const prefix = z.network === 'test' ? 'uviewtest1' : 'uview1';
+  if (!z.ufvk?.startsWith(prefix) || !/^[a-z0-9]{100,4096}$/.test(z.ufvk)) {
+    throw new Error('Нужен ZCASH_UFVK для выбранной сети. Не вводите seed или ключ траты.');
+  }
+  if (!/^[a-z0-9.-]+:[0-9]{1,5}$/i.test(z.lightwalletd)) throw new Error('LIGHTWALLETD: нужен host:port');
+  if (testnet && (!Number.isSafeInteger(z.minConf) || z.minConf < 1 || z.toleranceZat !== 0)) {
+    throw new Error('Testnet: ZCASH_MINCONF >= 1, ZCASH_TOLERANCE_ZAT=0');
+  }
+}
+
+// For legacy config only. A per-order UA must come from the address allocator.
+export function walletAddress(z) {
+  return inspect(path.join(z.walletDir, 'data.sqlite'), z.ufvk, (db) => {
+    const supplied = z.address && !z.address.startsWith('utest1devplaceholder');
+    const address = supplied ? z.address : db.prepare(
+      'SELECT address FROM addresses WHERE key_scope = 0 AND address LIKE ? ORDER BY id LIMIT 1',
+    ).get(z.network === 'test' ? 'utest1%' : 'u1%')?.address;
+    if (!(z.network === 'test' ? /^utest1[a-z0-9]+$/ : /^u1[a-z0-9]+$/).test(address ?? '')) {
+      throw new Error('Нет Unified Address нужной сети. Проверьте ZCASH_ADDRESS и кошелёк.');
+    }
+    return address;
+  });
+}
+
+// Never log argv or forward either output stream. init-fvk takes a viewing key
+// in argv; find-account can print it, and even an execFile error can repeat it.
+export function runDevtool(bin, args, { timeoutMs = 600_000 } = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(path|systemroot|windir|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|ssl_cert_file|ssl_cert_dir)$/i.test(key)));
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
-      if (err) {
-        const tail = String(stderr || stdout || err.message).trim().split('\n').slice(-3).join(' | ');
-        return reject(new Error(`zcash-devtool ${args[3]}: ${tail}`));
-      }
-      resolve(stdout);
+    execFile(bin, args, { timeout: timeoutMs, windowsHide: true, env, maxBuffer: 16 << 20 }, (err) => {
+      if (!err) return resolve();
+      const reason = err.code === 'ENOENT' ? 'проверьте DEVTOOL_BIN'
+        : err.killed ? 'таймаут или превышен лимит вывода' : 'ошибка запуска или данных кошелька';
+      reject(new Error(`zcash-devtool ${args[3]}: ${reason}`));
     });
   });
 }
 
+export async function assertChain(lwd, network) {
+  const info = await lwd.getLightdInfo();
+  if (!['main', 'test'].includes(network) || info.chainName !== network || !(info.blockHeight > 0)) {
+    throw new Error('lightwalletd: сеть не совпадает с ZCASH_NETWORK или высота недоступна');
+  }
+  return info;
+}
+
 export class DevtoolProvider {
-  /**
-   * @param {object} o
-   * @param {string} o.bin        путь к zcash-devtool
-   * @param {string} o.walletDir  папка view-only кошелька
-   * @param {string} o.server     lightwalletd host:port
-   * @param {import('./lightwalletd.js').LightwalletdClient} o.lwd
-   * @param {number} o.syncMs     не чаще одного sync за этот интервал
-   */
-  constructor({ bin, walletDir, server, lwd, syncMs = 15_000, timeoutMs = 10 * 60_000, runImpl = run }) {
+  constructor({ bin, walletDir, server, lwd, network, ufvk, address, syncMs = 15_000, timeoutMs = 600_000, runImpl = runDevtool }) {
     this.name = 'devtool';
-    Object.assign(this, { bin, walletDir, server, lwd, syncMs, timeoutMs, run: runImpl });
+    Object.assign(this, { bin, walletDir, server, lwd, network, ufvk, address, syncMs, timeoutMs, run: runImpl });
     this.dbFile = path.join(walletDir, 'data.sqlite');
     this.lastSync = 0;
     this.syncing = null;
   }
 
-  ready() {
-    return fs.existsSync(this.dbFile);
-  }
+  ready() { return fs.existsSync(this.dbFile); }
 
   async sync() {
+    if (this.syncing) return this.syncing;
     if (Date.now() - this.lastSync < this.syncMs) return;
-    this.syncing ||= this.run(this.bin, ['wallet', '-w', this.walletDir, 'sync', '-s', this.server], {
-      timeoutMs: this.timeoutMs,
-    }).finally(() => {
-      this.lastSync = Date.now();
-      this.syncing = null;
-    });
-    await this.syncing;
+    this.syncing = withWalletLock(this.walletDir, async () => {
+      inspect(this.dbFile, this.ufvk, () => {});
+      await assertChain(this.lwd, this.network);
+      const invoke = (...cmd) => this.run(this.bin, ['wallet', '-w', this.walletDir, ...cmd], { timeoutMs: this.timeoutMs });
+      if (!this.lastSync && this.address) await invoke('find-account', this.address);
+      await invoke('sync', '-s', this.server);
+      // A compact block contains no complete ZIP-302 memo. Fetch the full
+      // transactions when needed; only the wallet on this machine decrypts them.
+      const needsData = inspect(this.dbFile, this.ufvk, (db) =>
+        db.prepare('SELECT 1 FROM transactions WHERE mined_height IS NOT NULL AND raw IS NULL LIMIT 1').get());
+      if (needsData) await invoke('enhance', '-s', this.server);
+      this.lastSync = Date.now(); // a failed attempt must not open the cache
+    }).finally(() => { this.syncing = null; });
+    return this.syncing;
   }
 
-  async tip() {
-    return (await this.lwd.getLatestBlock()).height;
-  }
+  async tip() { return (await this.lwd.getLatestBlock()).height; }
 
   async received() {
-    if (!this.ready()) {
-      throw new Error(`view-only кошелёк не создан: ${this.dbFile}. Запустите npm run wallet:init`);
-    }
+    if (!this.ready()) throw new Error('Нет view-only кошелька: npm run testnet:init или npm run wallet:init');
     await this.sync();
     const tip = await this.tip();
-    return readWalletNotes(this.dbFile).map((n) => ({
+    const { height, notes } = readWalletState(this.dbFile, this.ufvk);
+    // Do not advance confirmations beyond the locally scanned tip.
+    const scanned = Math.min(tip, height ?? 0);
+    return notes.map((n) => ({
       ...n,
-      confirmations: n.height == null ? 0 : Math.max(0, tip - n.height + 1),
+      confirmations: n.height == null ? 0 : Math.max(0, scanned - n.height + 1),
     }));
   }
 }

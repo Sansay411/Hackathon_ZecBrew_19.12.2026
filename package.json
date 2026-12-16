@@ -16,9 +16,10 @@
     "test": "node --test \"test/**/*.test.js\"",
     "zcash:check": "node --env-file-if-exists=.env scripts/zcash-check.mjs",
     "wallet:init": "node --env-file-if-exists=.env scripts/wallet-init.mjs",
-    "testnet": "node --env-file=env.testnet src/server.js",
-    "testnet:init": "node --env-file=env.testnet scripts/wallet-init.mjs -- --birthday 4747400",
-    "testnet:check": "node --env-file=env.testnet scripts/zcash-check.mjs"
+    "testnet": "node --env-file=env.testnet scripts/zcash-check.mjs --testnet --start",
+    "testnet:init": "node --env-file=env.testnet scripts/wallet-init.mjs --testnet",
+    "testnet:check": "node --env-file=env.testnet scripts/zcash-check.mjs --testnet",
+    "testnet:network": "node scripts/zcash-check.mjs --networkOnly"
   },
   "dependencies": {
     "express": "^5.1.0",

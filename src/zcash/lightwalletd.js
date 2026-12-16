@@ -15,6 +15,7 @@ function readVarint(buf, pos) {
   for (;;) {
     if (pos >= buf.length) throw new Error('protobuf: обрезанный varint');
     const b = buf[pos++];
+    if (shift === 63n && b > 1) throw new Error('protobuf: varint за пределами uint64');
     result |= BigInt(b & 0x7f) << shift;
     if (!(b & 0x80)) return [result, pos];
     shift += 7n;
@@ -29,6 +30,7 @@ export function decodeFields(buf) {
     let key;
     [key, pos] = readVarint(buf, pos);
     const field = Number(key >> 3n);
+    if (!field || field > 0x1fffffff) throw new Error('protobuf: неверный номер поля');
     const wire = Number(key & 7n);
     let val;
     if (wire === 0) [val, pos] = readVarint(buf, pos);
@@ -40,6 +42,7 @@ export function decodeFields(buf) {
     } else if (wire === 1) { val = buf.subarray(pos, pos + 8); pos += 8; }
     else if (wire === 5) { val = buf.subarray(pos, pos + 4); pos += 4; }
     else throw new Error(`protobuf: тип ${wire} не поддержан`);
+    if (pos > buf.length) throw new Error('protobuf: обрезанное поле');
     (out[field] ||= []).push(val);
   }
   return out;
@@ -60,10 +63,17 @@ function varint(n) {
 const bytesField = (field, buf) => Buffer.concat([varint((field << 3) | 2), varint(buf.length), buf]);
 
 const str = (f) => (f ? f[0].toString('utf8') : '');
-const num = (f) => (f ? Number(f[0]) : 0);
+const num = (f) => {
+  if (!f) return 0;
+  if (f.length !== 1 || typeof f[0] !== 'bigint' || f[0] > 0xffffffffn) throw new Error('lightwalletd: неверная высота');
+  return Number(f[0]);
+};
 
 /** txid в RPC и обозревателях пишется в обратном порядке байт. */
-export const txidToBytes = (hex) => Buffer.from(hex, 'hex').reverse();
+export function txidToBytes(hex) {
+  if (typeof hex !== 'string' || !/^[0-9a-f]{64}$/i.test(hex)) throw new Error('txid: требуется 64 hex-символа');
+  return Buffer.from(hex, 'hex').reverse();
+}
 
 // ---------- gRPC ----------
 function frame(msg) {
@@ -73,14 +83,10 @@ function frame(msg) {
 }
 
 function unframe(buf) {
-  const msgs = [];
-  let pos = 0;
-  while (pos + 5 <= buf.length) {
-    const len = buf.readUInt32BE(pos + 1);
-    msgs.push(buf.subarray(pos + 5, pos + 5 + len));
-    pos += 5 + len;
+  if (buf.length < 5 || buf[0] !== 0 || buf.readUInt32BE(1) !== buf.length - 5) {
+    throw new Error('lightwalletd: повреждённый ответ gRPC');
   }
-  return msgs;
+  return buf.subarray(5);
 }
 
 export class LightwalletdClient {
@@ -120,24 +126,36 @@ export class LightwalletdClient {
       });
       const chunks = [];
       let status = null;
-      let message = '';
+      let httpOk = false;
+      let size = 0;
       const timer = setTimeout(() => {
         req.close(http2.constants.NGHTTP2_CANCEL);
         reject(new Error(`lightwalletd ${method}: таймаут`));
       }, this.timeoutMs);
       const grab = (h) => {
-        if (h['grpc-status'] !== undefined) status = Number(h['grpc-status']);
-        if (h['grpc-message']) message = decodeURIComponent(h['grpc-message']);
+        if (h[':status'] !== undefined) httpOk = h[':status'] === 200 && /^application\/grpc\b/i.test(h['content-type']);
+        if (h['grpc-status'] !== undefined) status = h['grpc-status'];
       };
       req.on('response', grab);
       req.on('trailers', grab);
-      req.on('data', (c) => chunks.push(c));
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > 4 * 1024 * 1024) {
+          req.close(http2.constants.NGHTTP2_CANCEL);
+          reject(new Error('lightwalletd: ответ слишком велик'));
+        } else chunks.push(c);
+      });
+      req.on('close', () => { clearTimeout(timer); reject(new Error(`lightwalletd ${method}: соединение закрыто`)); });
       req.on('error', (e) => { clearTimeout(timer); reject(new Error(`lightwalletd ${method}: ${e.message}`)); });
       req.on('end', () => {
         clearTimeout(timer);
-        if (status !== 0 && status !== null) return reject(new Error(`lightwalletd ${method}: ${message || `gRPC ${status}`}`));
-        const [msg] = unframe(Buffer.concat(chunks));
-        resolve(decodeFields(msg ?? Buffer.alloc(0)));
+        if (!httpOk || status !== '0') {
+          const code = /^\d{1,2}$/.test(status) ? Number(status) : null;
+          return reject(Object.assign(new Error(`lightwalletd ${method}: gRPC ${code ?? 'нет статуса'}`), { grpcCode: code }));
+        }
+        try {
+          resolve(decodeFields(unframe(Buffer.concat(chunks))));
+        } catch (e) { reject(e); }
       });
       req.end(frame(body));
     });
@@ -157,16 +175,21 @@ export class LightwalletdClient {
 
   async getLatestBlock() {
     const f = await this.unary('GetLatestBlock');
-    return { height: num(f[1]), hash: f[2] ? Buffer.from(f[2]).reverse().toString('hex') : '' };
+    const height = num(f[1]);
+    if (!height) throw new Error('lightwalletd: не удалось получить высоту цепочки');
+    return { height, hash: f[2]?.[0].length === 32 ? Buffer.from(f[2][0]).reverse().toString('hex') : '' };
   }
 
   /** Возвращает { height, size } или null, если сервер такой транзакции не знает. height 0 — в мемпуле. */
   async getTransaction(txid) {
     try {
       const f = await this.unary('GetTransaction', bytesField(3, txidToBytes(txid)));
-      return { height: num(f[2]), size: f[1] ? f[1][0].length : 0 };
+      if (!Buffer.isBuffer(f[1]?.[0]) || !f[1][0].length) throw new Error('lightwalletd: нет данных транзакции');
+      // Sentinel uint64(-1): блок больше не в основной цепочке, а не 18 квинтиллионов подтверждений.
+      if (f[2]?.[0] === 0xffffffffffffffffn) return null;
+      return { height: num(f[2]), size: f[1][0].length };
     } catch (e) {
-      if (/not found|NotFound|No information/i.test(e.message)) return null;
+      if (e.grpcCode === 5) return null;
       throw e;
     }
   }
