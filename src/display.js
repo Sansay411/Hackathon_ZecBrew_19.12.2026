@@ -2,14 +2,14 @@ import crypto from 'node:crypto';
 import express from 'express';
 import QRCode from 'qrcode';
 import { HttpError } from './errors.js';
-import { withQr } from './api.js';
+import { apiError, checkedItems, privateResponse, withQr } from './api.js';
 import { simulateDemoOrder } from './services/simulation.js';
 
 /**
  * Экран клиента и самозаказ с телефона.
  *
- * Экран у кассы (/customer?t=…) и QR на столике (/customer?t=…&mode=order) открываются по токену кафе,
- * без входа в Telegram. Токен хранится в settings, владелец может его сменить: старые ссылки перестанут работать.
+ * Экран кассы и самозаказ на столике открываются без входа в Telegram, с разными токенами.
+ * Владелец меняет оба токена одной операцией. QR меню не открывает чужой текущий счёт.
  * Клиент видит только публичные поля заказа: позиции, сумму, QR и статус. Ни txid, ни ID сотрудников, ни чатов.
  */
 
@@ -24,6 +24,12 @@ export function displayToken(cafe, { rotate = false } = {}) {
   return t;
 }
 
+// The menu QR and /start link must never reveal the till's display token.
+// Derive the scoped token so one rotation invalidates both kinds of link.
+export function selfServiceToken(cafe) {
+  return crypto.createHmac('sha256', displayToken(cafe)).update('zecbrew:self-order:v1').digest('base64url');
+}
+
 /** Ключ доступа к одному заказу самозаказа: без него по коду заказа нельзя подглядеть чужой счёт. */
 function orderKey(cafe, token, order) {
   let secret = cafe.getSetting('self_order_secret');
@@ -35,8 +41,9 @@ function orderKey(cafe, token, order) {
 }
 
 const safeEq = (a, b) => {
-  const x = Buffer.from(String(a || ''));
-  const y = Buffer.from(String(b || ''));
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length > 128) return false;
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
 
@@ -73,12 +80,13 @@ function rateLimiter({ windowMs, max }) {
 /** Публичные маршруты: монтируются до авторизации Telegram. */
 export function createPublicApi({ cafe, config, rates }) {
   const r = express.Router();
-  r.use(express.json({ limit: '16kb' }));
+  r.use(privateResponse);
+  r.use(express.json({ limit: '16kb', inflate: false }));
   const allow = rateLimiter({ windowMs: 10 * 60_000, max: 6 });
 
   const checkToken = (req) => {
-    const t = req.query.t || req.get('x-display-token');
-    if (!safeEq(t, displayToken(cafe))) throw new HttpError(403, 'Ссылка экрана устарела. Попросите баристу показать новую.');
+    const t = req.query.t ?? req.get('x-display-token');
+    if (!safeEq(t, displayToken(cafe)) && !safeEq(t, selfServiceToken(cafe))) throw new HttpError(403, 'Ссылка экрана устарела. Попросите баристу показать новую.');
     return t;
   };
 
@@ -87,8 +95,8 @@ export function createPublicApi({ cafe, config, rates }) {
 
   // Экран у кассы: меню для витрины и заказ, который бариста сейчас показывает клиенту.
   r.get('/display', async (req, res) => {
-    checkToken(req);
-    const id = Number(cafe.getSetting('display_order')) || null;
+    const token = checkToken(req);
+    const id = safeEq(token, displayToken(cafe)) ? Number(cafe.getSetting('display_order')) : null;
     const order = id ? cafe.getOrder(id) : null;
     // Экран забывает заказ через 2 минуты после оплаты/отмены, чтобы не висел чужой чек.
     const stale = order && order.status !== 'pending' && Date.now() - new Date(order.paid_at || order.expires_at) > 120_000;
@@ -100,8 +108,10 @@ export function createPublicApi({ cafe, config, rates }) {
   r.post('/orders', async (req, res) => {
     const token = checkToken(req);
     if (!allow(req.ip)) throw new HttpError(429, 'Слишком много заказов подряд. Подойдите к баристе.');
-    const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 20) : [];
-    const order = await cafe.createOrder({ items, tipFiat: req.body?.tip_fiat, source: 'self' });
+    const items = checkedItems(req.body?.items);
+    const { tip_fiat: tipFiat = 0 } = req.body;
+    if (!Number.isSafeInteger(tipFiat) || tipFiat < 0) throw new HttpError(400, 'Чаевые должны быть целыми и неотрицательными');
+    const order = await cafe.createOrder({ items, tipFiat, source: 'self' });
     res.status(201).json({ ...publicOrder(await withQr(order)), key: orderKey(cafe, token, order) });
   });
 
@@ -122,11 +132,7 @@ export function createPublicApi({ cafe, config, rates }) {
     res.json(publicOrder(await withQr(updated)));
   });
 
-  r.use((err, req, res, _next) => {
-    const status = err.status || 500;
-    if (status >= 500) console.error(err);
-    res.status(status).json({ error: err.message || 'Ошибка сервера' });
-  });
+  r.use(apiError);
   return r;
 }
 
@@ -135,7 +141,7 @@ export function mountDisplayStaff(r, { cafe, config, staff, owner }) {
   const link = (t) => ({
     token: t,
     display_url: `${config.publicUrl}/customer?t=${t}`,
-    order_url: `${config.publicUrl}/customer?t=${t}&mode=order`,
+    order_url: `${config.publicUrl}/customer?t=${selfServiceToken(cafe)}&mode=order`,
   });
   r.get('/display', staff, async (req, res) => {
     const l = link(displayToken(cafe));
@@ -144,7 +150,9 @@ export function mountDisplayStaff(r, { cafe, config, staff, owner }) {
     res.json({ ...l, order_qr, order_id: Number(cafe.getSetting('display_order')) || null });
   });
   r.post('/display/show', staff, (req, res) => {
-    const id = req.body?.order_id == null ? '' : String(Number(req.body.order_id) || '');
+    const value = req.body?.order_id;
+    if (value !== null && (!Number.isSafeInteger(value) || value <= 0)) throw new HttpError(400, 'Неверный номер заказа');
+    const id = value === null ? '' : String(value);
     if (id) {
       const order = cafe.getOrder(id);
       // На общий экран можно вывести только тот чек, который доступен сотруднику в /orders/:id.

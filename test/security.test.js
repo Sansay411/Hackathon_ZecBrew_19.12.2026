@@ -6,11 +6,12 @@ import { bindAccessScope } from '../src/auth.js';
 import { openDb } from '../src/db.js';
 import { CafeService } from '../src/services/orders.js';
 import { createApi } from '../src/api.js';
+import { createPublicApi } from '../src/display.js';
 import { unsafeConfigError, listenHost } from '../src/config.js';
 
 function makeApp({ devAuth = true } = {}) {
   const config = {
-    cafeName: 'Test', fiat: 'kzt', orderTtlMin: 15, ownerIds: [1], devAuth, botToken: '',
+    cafeName: 'Test', fiat: 'kzt', orderTtlMin: 15, ownerIds: [1], publicUrl: 'http://localhost:3000', devAuth, botToken: '',
     zcash: { address: 'utest1shop', ufvk: 'uviewtest1secret', minConf: 1, provider: 'mock', network: 'test' },
   };
   const db = openDb(':memory:');
@@ -18,7 +19,7 @@ function makeApp({ devAuth = true } = {}) {
   cafe.upsertStaff({ tg_id: 2, name: 'Бариста', role: 'barista' });
   cafe.upsertStaff({ tg_id: 3, name: 'Бухгалтер', role: 'accountant' });
   const watcher = { status: {}, provider: { pay() {} }, tick: async () => {} };
-  const app = express().use('/api', createApi({ cafe, config, watcher, rates: { status: () => ({}) } }));
+  const app = express().use('/api/public', createPublicApi({ cafe, config })).use('/api', createApi({ cafe, config, watcher, rates: { status: () => ({}) } }));
   return { app, cafe, db, watcher, config };
 }
 
@@ -132,4 +133,81 @@ test('БД предыдущей версии с локальными сотру�
   t.after(() => db.close());
   cafe.upsertStaff({ tg_id: 1001, name: 'Айгерим (владелец)', role: 'owner' });
   assert.throws(() => bindAccessScope(cafe, config), /DB_PATH/);
+});
+
+const post = (body) => ({ method: 'POST', body: JSON.stringify(body) });
+
+test('QR для меню не показывает текущий чужой счёт, смена ссылки отключает оба токена', async (t) => {
+  const { app, cafe, db } = makeApp();
+  t.after(() => db.close());
+  await withServer(app, async (call) => {
+    const link = await (await call('/display', 2)).json();
+    const menuToken = new URL(link.order_url).searchParams.get('t');
+    assert.ok(menuToken && menuToken !== link.token);
+    const order = await cafe.createOrder({ items: [{ id: 1, qty: 1 }], baristaId: 2 });
+    assert.equal((await call('/display/show', 2, post({ order_id: order.id }))).status, 200);
+    const menuURL = '/public/display?t=' + menuToken;
+    const menu = await call(menuURL);
+    assert.match(menu.headers.get('cache-control'), /no-store/);
+    const body = await menu.json();
+    assert.ok(body.menu.length && !body.order);
+    assert.equal((await (await call('/public/display?t=' + link.token)).json()).order.code, order.code);
+    const receipt = await (await call('/public/orders?t=' + menuToken, null, post({ items: [{ id: 1, qty: 2 }] }))).json();
+    const receiptURL = '/public/orders/' + receipt.code + '?k=' + receipt.key + '&t=' + menuToken;
+    assert.equal((await call(receiptURL)).status, 200);
+    assert.equal((await call('/display/rotate', 1, post({}))).status, 200);
+    for (const url of [menuURL, '/public/display?t=' + link.token, receiptURL]) assert.equal((await call(url)).status, 403);
+  });
+});
+
+test('только явный null сбрасывает экран, некорректный заказ не создаётся', async (t) => {
+  const { app, cafe, db } = makeApp();
+  t.after(() => db.close());
+  await withServer(app, async (call) => {
+    const { token } = await (await call('/display', 2)).json();
+    const item = { id: 1, qty: 1 };
+    for (const items of [[null], [item, item], [{ id: 1, qty: 1.5 }], [{ id: [1], qty: 2 }]]) {
+      for (const url of ['/public/orders?t=' + token, '/orders']) assert.equal((await call(url, 2, post({ items }))).status, 400);
+    }
+    assert.equal((await call('/public/orders?t=' + token, null, post({ items: [item], tip_fiat: 0.1 }))).status, 400);
+    assert.deepEqual(cafe.listOrders(), []);
+    cafe.setSetting('display_order', '7');
+    for (const body of [{}, { order_id: false }, { order_id: 'invalid' }]) {
+      assert.equal((await call('/display/show', 2, post(body))).status, 400);
+      assert.equal(cafe.getSetting('display_order'), '7');
+    }
+    assert.equal((await call('/display/show', 2, post({ order_id: null }))).status, 200);
+  });
+});
+
+test('HTTP ошибки и ответы не содержат исходный JSON, диагностику драйвера или секреты', async (t) => {
+  const { app, cafe, db, watcher, config } = makeApp();
+  t.after(() => db.close());
+  watcher.status = { lastError: 'internal detail', notes: 42, lastSyncAt: null, dump: 'internal detail' };
+  await withServer(app, async (call) => {
+    for (const user of [1, 2, 3]) {
+      const status = await call('/zcash/status', user);
+      assert.match(status.headers.get('cache-control'), /no-store/);
+      assert.doesNotMatch(await status.text(), /internal detail/);
+    }
+    const guest = await (await call('/me', 9)).json();
+    assert.equal(guest.role, null);
+    assert.equal(guest.cafe.address, undefined);
+    for (const path of ['/orders', '/public/orders']) {
+      const response = await call(path, 2, { method: 'POST', body: '{"internal detail"' });
+      assert.equal(response.status, 400);
+      assert.doesNotMatch(await response.text(), /internal detail/);
+    }
+    config.zcash.provider = 'devtool';
+    const keyResponse = await call('/viewing-key', 3);
+    const data = await keyResponse.json();
+    assert.equal(data.configured, true);
+    assert.equal(data.ufvk, null);
+    assert.equal(data.qr, null);
+    assert.equal((await call('/viewing-key', 1, { method: 'PUT', body: '{"ufvk":""}' })).status, 403);
+    cafe.listMenu = () => { throw new Error('internal detail'); };
+    const error = await call('/menu', 1);
+    assert.equal(error.status, 500);
+    assert.doesNotMatch(await error.text(), /internal detail/);
+  });
 });

@@ -6,6 +6,36 @@ import { formatZec } from './zcash/zip321.js';
 import { mountDisplayStaff } from './display.js';
 import { simulateDemoOrder } from './services/simulation.js';
 
+// Both the Telegram API and the QR endpoints return private, short-lived data.
+export function privateResponse(_req, res, next) {
+  res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });
+  next();
+}
+
+export function apiError(err, _req, res, next) {
+  if (res.headersSent) return next(err);
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status <= 599 ? err.status : 500;
+  // Only service-level client errors are suitable for display. Driver and parser
+  // messages may contain request payloads, local paths and connection details.
+  if (err instanceof HttpError && status < 500) return res.status(status).json({ error: err.message });
+  const error = status === 503 ? 'Сервис временно недоступен. Проверьте курс и синхронизацию.'
+    : status >= 500 ? 'Ошибка сервера' : status === 413 ? 'Слишком большой запрос' : 'Неверный запрос';
+  res.status(status).json({ error });
+}
+
+export function checkedItems(items) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > 20) throw new HttpError(400, 'В заказе от 1 до 20 позиций');
+  const ids = new Set();
+  return items.map((item) => {
+    const { id, qty } = item ?? {};
+    if (!Number.isSafeInteger(id) || id < 1 || ids.has(id) || !Number.isSafeInteger(qty) || qty < 1 || qty > 99) {
+      throw new HttpError(400, 'Укажите неповторяющиеся позиции и целое количество от 1 до 99');
+    }
+    ids.add(id);
+    return { id, qty };
+  });
+}
+
 const startOfDay = () => {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -25,8 +55,9 @@ export function createApi({ cafe, config, watcher, rates }) {
   const owner = requireRole('owner');
   const anyRole = requireRole('owner', 'barista', 'accountant');
 
-  r.use(express.json({ limit: '64kb' }));
+  r.use(privateResponse);
   r.use(authMiddleware({ cafe, config }));
+  r.use(express.json({ limit: '16kb', inflate: false }));
 
   r.get('/me', (req, res) => {
     res.json({
@@ -37,7 +68,7 @@ export function createApi({ cafe, config, watcher, rates }) {
         fiat: config.fiat,
         network: config.zcash.network,
         provider: config.zcash.provider,
-        address: config.zcash.address,
+        address: req.role === 'owner' ? config.zcash.address : undefined,
         dev: config.devAuth,
       },
     });
@@ -52,7 +83,7 @@ export function createApi({ cafe, config, watcher, rates }) {
 
   // ----- Заказы -----
   r.post('/orders', staff, async (req, res) => {
-    const order = await cafe.createOrder({ items: req.body?.items, baristaId: req.user.id });
+    const order = await cafe.createOrder({ items: checkedItems(req.body?.items), baristaId: req.user.id });
     res.status(201).json(await withQr(order));
   });
 
@@ -86,16 +117,21 @@ export function createApi({ cafe, config, watcher, rates }) {
   });
 
   // ----- Курс: что сейчас покажет новый счёт -----
-  r.get('/rate', anyRole, (req, res) => res.json(rates.status()));
+  r.get('/rate', anyRole, (req, res) => {
+    const { lastError, ...quote } = rates.status();
+    res.json({ ...quote, lastError: lastError ? 'Курс не обновлён' : null });
+  });
 
   // ----- Состояние подключения к Zcash -----
   r.get('/zcash/status', anyRole, (req, res) => {
     res.json({
       network: config.zcash.network,
       provider: config.zcash.provider,
-      lightwalletd: config.zcash.provider === 'devtool' ? config.zcash.lightwalletd : null,
+      lightwalletd: req.role === 'owner' && config.zcash.provider === 'devtool' ? config.zcash.lightwalletd : null,
       minConf: config.zcash.minConf,
-      ...watcher.status,
+      lastSyncAt: watcher.status.lastSyncAt ?? null,
+      tip: watcher.status.tip ?? null,
+      lastError: watcher.status.lastError ? 'Нет синхронизации с сетью' : null,
     });
   });
 
@@ -126,16 +162,13 @@ export function createApi({ cafe, config, watcher, rates }) {
       .send('﻿' + rows.map((r) => r.join(';')).join('\n'));
   });
 
-  r.get('/viewing-key', books, async (req, res) => {
-    const ufvk = cafe.viewingKey();
-    const qr = ufvk ? await QRCode.toDataURL(ufvk, { margin: 1, width: 480, errorCorrectionLevel: 'L' }) : null;
-    res.json({ ufvk, qr, network: config.zcash.network });
+  // A viewing key can reveal the entire shop history. Do not copy it to a
+  // browser, a Telegram chat, a QR or SQLite, even for an authenticated owner.
+  r.get('/viewing-key', books, (_req, res) => {
+    res.json({ managed: true, configured: Boolean(config.zcash.ufvk), ufvk: null, qr: null, network: config.zcash.network });
   });
-  r.put('/viewing-key', owner, (req, res) => {
-    const ufvk = String(req.body?.ufvk || '').trim();
-    if (ufvk && !/^uview(test)?1[0-9a-z]+$/.test(ufvk)) throw new HttpError(400, 'Ожидается UFVK вида uview1… / uviewtest1…');
-    cafe.setSetting('ufvk', ufvk);
-    res.json({ ufvk: cafe.viewingKey() });
+  r.put('/viewing-key', owner, (_req, res) => {
+    res.status(403).json({ error: 'Ключ просмотра настраивается только на сервере' });
   });
 
   // ----- Экран клиента: ссылка и какой заказ на нём показать -----
@@ -149,11 +182,7 @@ export function createApi({ cafe, config, watcher, rates }) {
     res.json({ ok: true });
   });
 
-  r.use((err, req, res, _next) => {
-    const status = err.status || 500;
-    if (status >= 500) console.error(err);
-    res.status(status).json({ error: err.message || 'Ошибка сервера' });
-  });
+  r.use(apiError);
 
   return r;
 }
