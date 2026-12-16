@@ -69,6 +69,51 @@ export function readWalletNotes(dbFile, ufvk) {
   return inspect(dbFile, ufvk, incoming);
 }
 
+// A public TxID alone does not establish that the café received this payment.
+export function verifyPaidOutput(file, txid, tx, notes, tip, minConf) {
+  if (!tx) throw new Error('Транзакция отсутствует в основной цепочке этой сети');
+  if (!tx.height || tip - tx.height + 1 < minConf) throw new Error('Недостаточно подтверждений в сети');
+  const matching = notes.filter((n) => n.txid === txid && n.height === tx.height && n.address);
+  if (!matching.length) throw new Error('Нет входящей ноты с таким txid и высотой у кассы. Дождитесь sync.');
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const paid = db.prepare(`SELECT 1 FROM payments p JOIN orders o ON o.id = p.order_id
+      WHERE p.txid = ? AND p.pool = ? AND p.output_index = ? AND p.zat = ? AND p.height = ?
+        AND p.confirmations >= ? AND o.address = ? AND o.status = 'paid'`);
+    if (!matching.some((n) => paid.get(n.txid, n.pool, n.index, n.zat, n.height, minConf, n.address))) {
+      throw new Error('Выход получен, но соответствующий заказ ещё не отмечен «Оплачено».');
+    }
+  } finally { db.close(); }
+}
+
+export function requireDevtool(z, testnet = false) {
+  if (z.provider !== 'devtool' || !['main', 'test'].includes(z.network) || (testnet && z.network !== 'test')) {
+    throw new Error('Проверьте PAYMENT_PROVIDER=devtool и ZCASH_NETWORK' + (testnet ? '=test в env.testnet' : ''));
+  }
+  const prefix = z.network === 'test' ? 'uviewtest1' : 'uview1';
+  if (!z.ufvk?.startsWith(prefix) || !/^[a-z0-9]{100,4096}$/.test(z.ufvk)) {
+    throw new Error('Нужен ZCASH_UFVK для выбранной сети. Не вводите seed или ключ траты.');
+  }
+  if (!/^[a-z0-9.-]+:[0-9]{1,5}$/i.test(z.lightwalletd)) throw new Error('LIGHTWALLETD: нужен host:port');
+  if (testnet && (!Number.isSafeInteger(z.minConf) || z.minConf < 1 || z.toleranceZat !== 0)) {
+    throw new Error('Testnet: ZCASH_MINCONF >= 1, ZCASH_TOLERANCE_ZAT=0');
+  }
+}
+
+// For legacy config only. A per-order UA must come from the address allocator.
+export function walletAddress(z) {
+  return inspect(path.join(z.walletDir, 'data.sqlite'), z.ufvk, (db) => {
+    const supplied = z.address && !z.address.startsWith('utest1devplaceholder');
+    const address = supplied ? z.address : db.prepare(
+      'SELECT address FROM addresses WHERE key_scope = 0 AND address LIKE ? ORDER BY id LIMIT 1',
+    ).get(z.network === 'test' ? 'utest1%' : 'u1%')?.address;
+    if (!(z.network === 'test' ? /^utest1[a-z0-9]+$/ : /^u1[a-z0-9]+$/).test(address ?? '')) {
+      throw new Error('Нет Unified Address нужной сети. Проверьте ZCASH_ADDRESS и кошелёк.');
+    }
+    return address;
+  });
+}
+
 // Never log argv or forward either output stream. init-fvk takes a viewing key
 // in argv; find-account can print it, and even an execFile error can repeat it.
 export function runDevtool(bin, args, { timeoutMs = 600_000 } = {}) {
