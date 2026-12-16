@@ -28,7 +28,8 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   bot.use((ctx, next) => ctx.chat?.type === 'private' && ctx.from && !ctx.from.is_bot
     && ctx.from.id === ctx.chat.id ? next() : undefined);
   const activeOrder = (id, userId) => {
-    const o = cafe.getOrder(id);
+    if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return null;
+    const o = cafe.getOrder(Number(id));
     return o && (cafe.roleOf(userId) !== 'barista' || o.created_at >= startOfDay()) ? o : null;
   };
   const carts = new Map(); // chatId -> { messageId, items, busy }
@@ -247,8 +248,11 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   });
 
   // Обновляем карточку счёта при смене статуса (оплата пришла в том числе из Mini App).
-  const canNotify = order => order?.chat_id && ['owner', 'barista'].includes(cafe.roleOf(order.chat_id))
-    && (cafe.roleOf(order.chat_id) === 'owner' || order.created_at >= startOfDay());
+  const canNotify = order => {
+    if (!order?.chat_id) return false;
+    const role = cafe.roleOf(order.chat_id);
+    return role === 'owner' || (role === 'barista' && order.created_at >= startOfDay());
+  };
   const edits = new Map();
   const refresh = async order => {
     if (!canNotify(order) || !order.message_id) return;
@@ -321,7 +325,8 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   });
 
   bot.command('report', roleGuard(['owner', 'accountant']), async (ctx) => {
-    const days = Math.max(1, Math.min(Number(ctx.match) || 1, 366));
+    const days = ctx.match ? Number(ctx.match) : 1;
+    if (!Number.isInteger(days) || days < 1 || days > 366) return ctx.reply('Укажите период в днях: от 1 до 366.');
     const from = new Date();
     from.setHours(0, 0, 0, 0);
     from.setDate(from.getDate() - (days - 1));
@@ -367,12 +372,24 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   bot.command('staff', roleGuard(['owner']), async (ctx) => {
     const [cmd, id, role, ...name] = (ctx.match || '').split(/\s+/).filter(Boolean);
     try {
+      if (cmd === 'add' || cmd === 'rm') {
+        if (!/^[1-9]\d*$/.test(id || '') || !Number.isSafeInteger(Number(id))) {
+          return ctx.reply('Укажите числовой Telegram ID сотрудника.');
+        }
+        if (Number(id) === ctx.from.id || config.ownerIds.includes(Number(id)) || config.devAuth) {
+          return ctx.reply('Свою или закреплённую роль нельзя менять через бота.');
+        }
+      }
       if (cmd === 'add') {
-        cafe.upsertStaff({ tg_id: id, role, name: name.join(' ') });
+        const label = name.join(' ');
+        if (label.length > 80 || /[\u0000-\u001f\u007f]/u.test(label)) return ctx.reply('Проверьте имя сотрудника.');
+        cafe.upsertStaff({ tg_id: Number(id), role, name: label });
         return ctx.reply(`Готово: ${id} → ${ROLE_NAME[role]}`);
       }
       if (cmd === 'rm') {
-        cafe.removeStaff(id);
+        if (role) return ctx.reply('Формат: /staff rm ID');
+        cafe.removeStaff(Number(id));
+        carts.delete(Number(id));
         return ctx.reply(`Удалён: ${id}`);
       }
     } catch (e) {

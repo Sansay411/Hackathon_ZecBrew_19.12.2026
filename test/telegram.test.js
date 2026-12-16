@@ -172,3 +172,19 @@ test('grammY testnet transport replaces the invoice QR after a partial payment a
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, before, 'revoked staff must not receive notifications');
 });
+
+test('grammY /staff enforces the same fixed-owner and ID boundaries as the API', async t => {
+  const { cafe, last, update } = fixture(t);
+  await update(101, '/staff add 104 owner A');
+  assert.equal(cafe.roleOf(104), 'owner');
+  await update(104, '/staff rm 104');
+  assert.equal(cafe.roleOf(104), 'owner');
+  await update(104, '/staff add 101 barista');
+  assert.match(last('sendMessage').data.text, /закреплённую/);
+  await update(104, '/staff add 1e4 barista');
+  assert.equal(cafe.roleOf(10000), null);
+  await update(104, '/staff rm 102 103');
+  assert.equal(cafe.roleOf(102), 'barista');
+  await update(104, '/staff rm 102');
+  assert.equal(cafe.roleOf(102), null);
+});
