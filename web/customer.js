@@ -30,7 +30,8 @@ const labelText = value => en ? terms.get(value) || value : value;
 const label = value => esc(labelText(value));
 const format = (value, digits = 2) => Number(value).toLocaleString(tr('ru-RU', 'en-US'), { maximumFractionDigits: digits });
 const money = (value, fiat = cafe.fiat) => `${format(value)} ${esc(currency[fiat] || fiat?.toUpperCase())}`;
-const estimate = sum => rate > 0 ? `≈ ${format(sum / rate, 6)} ZEC` : '';
+const unit = () => !cafe?.demo && cafe?.network === 'test' ? 'TAZ' : 'ZEC';
+const estimate = sum => rate > 0 ? `≈ ${format(sum / rate, 6)} ${unit()}` : '';
 const items = () => category === null ? menu : menu.filter(m => m.category === category);
 const qty = m => cart.get(m.id) || 0;
 const pad = n => String(n).padStart(2, '0');
@@ -73,6 +74,7 @@ initTelegram().then(webApp => {
   tg = webApp;
   tg.ready?.();
   tg.expand?.();
+  if (selfOrder && tg.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes?.();
   tg.BackButton?.onClick?.(() => { if (step === 'cart' && !busy) renderMenu(); });
   syncTelegram();
   for (const setter of ['setHeaderColor', 'setBackgroundColor', 'setBottomBarColor']) {
@@ -84,9 +86,12 @@ async function api(path, body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), body ? 30000 : 9000);
   try {
-    const res = await fetch(`/api/public${path}${path.includes('?') ? '&' : '?'}t=${encode(TOKEN)}`, {
+    const headers = { 'x-display-token': TOKEN };
+    if (saved && path.startsWith('/orders/')) headers['x-order-key'] = saved.key;
+    if (body) headers['content-type'] = 'application/json';
+    const res = await fetch(`/api/public${path}`, {
       method: body ? 'POST' : 'GET',
-      headers: body ? { 'content-type': 'application/json' } : {},
+      headers,
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
     });
@@ -128,7 +133,7 @@ function renderError(status) {
   notice(false);
   const link = !TOKEN || status === 403;
   const msg = link
-    ? tr('Попросите баристу показать новый QR-код меню.', 'Ask the barista for a fresh menu QR code.')
+    ? tr('Отправьте /start в чате с ботом или попросите у баристы новый QR-код.', 'Send /start in the bot chat or ask the barista for a new QR code.')
     : tr('Проверьте соединение и попробуйте снова.', 'Check your connection and try again.');
   screen('error', `<section class="guest-center">
     <img src="/assets/logo.png" width="72" height="72" alt="ZecBrew">
@@ -144,7 +149,7 @@ function header(back = false) {
     ${back ? `<button class="circle" data-back aria-label="${tr('Назад к меню','Back to menu')}">${svg('back')}</button>`
       : '<img src="/assets/icon-192.png" alt="" width="42" height="42">'}
     <strong>${esc(cafe.name)}</strong>
-    ${rate ? `<span class="exchange">1 ZEC = ${money(rate)}</span>` : ''}
+    ${rate ? `<span class="exchange">1 ${unit()} = ${money(rate)}</span>` : ''}
     <span class="network">${mode}</span>
     <button class="language" data-lang aria-label="${tr('Switch to English', 'Переключить на русский')}">${tr('EN','RU')}</button>
   </header>`;
@@ -188,7 +193,7 @@ function showcase(direction = 1) {
   screen('showcase', header() + (!menu.length ? emptyMenu() : `<div class="show-layout">
     <section class="introduction">
       <div class="eyebrow">${tr('Оплата на кассе','At the counter')}</div>
-      <h1>${tr('Кофе <br>за <em>ZEC</em>', 'Coffee <br>for <em>ZEC</em>')}</h1>
+      <h1>${tr('Кофе <br>за', 'Coffee <br>for')} <em>${unit()}</em></h1>
       <p>${tr('Скажите баристе, что приготовить. Здесь появится QR-код заказа.', 'Order with your barista. Your QR code will appear here.')}</p>
     </section>
     ${feature(direction)}
@@ -302,6 +307,7 @@ function renderCart() {
       <div class="tips">${tips}</div>
       <div class="grand-total"><span>${tr('Итого','Total')}</span><div>${money(sum)}<small>${estimate(sum)}</small></div></div>
       <p>${cafe.demo ? tr('Демо: деньги не списываются.', 'Demo: no funds will be transferred.')
+        : unit() === 'TAZ' ? tr('Только Zcash Testnet. Используйте TAZ, не отправляйте ZEC.', 'Zcash Testnet only. Use TAZ, never send ZEC.')
         : tr('Курс фиксируется после создания счёта. Проверьте сумму перед оплатой.', 'The rate locks when your invoice is issued. Check the amount before paying.')}</p>
     </div>`, `<button class="action" data-checkout>${tr('Получить счёт','Create invoice')} ${svg('arrow',20)}</button>`);
 }
@@ -314,7 +320,7 @@ function receipt(o) {
     ${o.items.map(m => line(`${label(m.name)} × ${m.qty}`, fiat(m.price_fiat * m.qty))).join('')}
     ${o.tip_fiat ? line(tr('Чаевые','Tip'), fiat(o.tip_fiat)) : ''}
     ${line(tr('Итого', 'Total'), fiat(o.total_fiat))}
-    <small>1 ZEC = ${fiat(o.rate)}</small>
+    <small>1 ${unit()} = ${fiat(o.rate)}</small>
   </section>`;
 }
 
@@ -334,14 +340,16 @@ function qrPanel(o, enabled) {
       <h2>${o.status === 'cancelled' ? tr('Заказ отменён', 'Order cancelled') : tr('Счёт истёк','Invoice expired')}</h2>
       <p>${partial
         ? tr('Видим перевод. Покажите код баристе, не платите повторно.', 'A payment was detected. Show your code to the barista. Do not pay again.')
-        : tr('Не оплачивайте этот счёт. Если уже отправили ZEC, обратитесь к баристе.', 'Do not pay this invoice. If you sent ZEC, contact the barista.')}</p>
+        : tr('Не оплачивайте этот счёт. Если уже отправили платёж, обратитесь к баристе.', 'Do not pay this invoice. If you sent a payment, contact the barista.')}</p>
     </div>`;
   }
+  // A mock provider must not present a scannable address even if the server has one.
+  if (cafe.demo) return `<div class="message" role="status">${svg('flask', 38)}
+    <p>${tr('Демо. Не отправляйте средства.', 'Demo only. Do not send funds.')}</p></div>`;
   return `<div class="qr-panel">
-    <div class="qr"><img class="code" src="${esc(o.qr)}" alt="${cafe.demo ? tr('Демонстрационный QR-код','Demo QR code') : tr('QR-код оплаты ZIP-321','ZIP-321 payment QR code')}"></div>
-    ${cafe.demo
-      ? `<p>${tr('Демо. Не отправляйте средства.', 'Demo only. Do not send funds.')}</p>`
-      : `<p>${tr('Сканируйте в Zcash-кошельке.', 'Scan with a Zcash wallet.')}</p>`}
+    <div class="qr"><img class="code" src="${esc(o.qr)}" alt="${tr('QR-код оплаты ZIP-321','ZIP-321 payment QR code')}"></div>
+    <p>${unit() === 'TAZ' ? tr('Только тестовая сеть Zcash. Не отправляйте ZEC.', 'Zcash Testnet only. Do not send ZEC.')
+      : tr('Сканируйте в Zcash-кошельке.', 'Scan with a Zcash wallet.')}</p>
     ${selfOrder && o.memo ? `<button data-copy="${esc(o.memo)}">${svg('copy', 16)} ${tr('Скопировать memo', 'Copy memo')}</button>` : ''}
   </div>`;
 }
@@ -357,7 +365,10 @@ function renderInvoice() {
     if (!live()) dock = `<button class="action" data-new>${tr('Новый заказ', 'New order')}</button>`;
     else if (enabled && cafe.demo) dock = `<button class="action" data-sim>${svg('flask', 19)} ${tr('Демо: я оплатил','Simulate payment')}</button>`;
     else if (enabled && /^zcash:/i.test(o.payment_uri)) {
-      dock = `<button class="circle" data-copy="${esc(o.payment_uri)}" aria-label="${tr('Скопировать ссылку', 'Copy payment link')}">${svg('link')}</button>
+      // Telegram's WebView may block custom schemes. Always offer an exact ZIP-321 copy.
+      dock = tg?.initData
+        ? `<button class="action" data-copy="${esc(o.payment_uri)}">${svg('link', 20)} ${tr('Скопировать ссылку для кошелька', 'Copy wallet link')}</button>`
+        : `<button class="circle" data-copy="${esc(o.payment_uri)}" aria-label="${tr('Скопировать ссылку', 'Copy payment link')}">${svg('link')}</button>
         <a class="action" href="${esc(o.payment_uri)}">${svg('wallet',20)} ${tr('Открыть в кошельке', 'Open wallet')}</a>`;
     }
   }
@@ -366,8 +377,8 @@ function renderInvoice() {
       <div class="eyebrow">${tr('Заказ', 'Order')} ${esc(o.code)}
         ${enabled ? `<span class="deadline">${svg('clock',16)} <span data-cd>${clock()}</span></span>` : ''}</div>
       <p>${title}</p>
-      <h1>${esc(partial ? o.remaining_zec : o.amount_zec)} <em>ZEC</em></h1>
-      ${partial ? `<p>${tr('Получено','Received')}: ${esc(o.seen_zec)} ZEC</p>` : ''}
+      <h1>${esc(partial ? o.remaining_zec : o.amount_zec)} <em>${unit()}</em></h1>
+      ${partial ? `<p>${tr('Получено','Received')}: ${esc(o.seen_zec)} ${unit()}</p>` : ''}
     </section>
     ${qrPanel(o, enabled)}
     ${receipt(o)}
@@ -386,7 +397,7 @@ function renderPaid(fresh) {
     <div class="settled">
       <section class="feature">${product(hero, fresh ? 'brew' : 'ready')}</section>
       <section class="thanks" role="status">
-        <div class="eyebrow">${svg('check',20)} ${cafe.demo ? tr('Демо · Оплачено', 'Demo · Paid') : tr('Оплачено', 'Paid')} · ${esc(o.amount_zec)} ZEC</div>
+        <div class="eyebrow">${svg('check',20)} ${cafe.demo ? tr('Демо · Оплачено', 'Demo · Paid') : tr('Оплачено', 'Paid')} · ${esc(o.amount_zec)} ${unit()}</div>
         <h1>${esc(o.code)}</h1>
         <p>${prompt}</p>
         ${selfOrder ? receipt(o) : ''}
@@ -395,14 +406,15 @@ function renderPaid(fresh) {
 }
 
 function remember(o) {
+  // A guest checkout is a bearer capability. Don't expose yesterday's receipt to a new WebView.
   saved = o ? { code: o.code, key: o.key } : null;
   try {
-    if (saved) localStorage.setItem(storageKey, JSON.stringify(saved));
-    else localStorage.removeItem(storageKey);
+    if (saved) sessionStorage.setItem(storageKey, JSON.stringify(saved));
+    else sessionStorage.removeItem(storageKey);
   } catch { /* Telegram may restrict storage; the in-memory receipt still works. */ }
 }
 
-const orderPath = (action = '') => `/orders/${encode(saved.code)}${action}?k=${encode(saved.key)}`;
+const orderPath = (action = '') => `/orders/${encode(saved.code)}${action}`;
 function accept(o, force = false) {
   const signature = JSON.stringify([o?.code, o?.status, o?.phase, o?.confirmations, o?.remaining_zec,
     o?.expires_at, cafe, !o && menu, !o && rate]);
@@ -461,7 +473,7 @@ async function boot() {
       accept(data.order, true);
     } else {
       // Never adopt another customer's order from the public countertop feed.
-      try { saved = JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch { saved = null; }
+      try { saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch { saved = null; }
       if (typeof saved?.code === 'string' && typeof saved.key === 'string') {
         try { accept(await api(orderPath()), true); }
         catch (err) {
@@ -545,7 +557,18 @@ document.addEventListener('click', async e => {
   if (b.matches('[data-checkout]')) return submit(false);
   if (data.copy) {
     try { await navigator.clipboard.writeText(data.copy); toast(tr('Скопировано', 'Copied')); }
-    catch { toast(tr('Копирование недоступно', 'Copy unavailable')); }
+    catch {
+      // Some WebViews deny navigator.clipboard even after a tap. Select the local text for manual copy.
+      const field = document.createElement('textarea');
+      field.value = data.copy;
+      field.readOnly = true;
+      field.setAttribute('aria-label', tr('Скопируйте текст', 'Copy this text'));
+      b.replaceWith(field);
+      field.focus({ preventScroll: true });
+      field.select();
+      field.addEventListener('blur', () => field.replaceWith(b), { once: true });
+      toast(tr('Скопируйте выделенный текст', 'Copy the selected text'));
+    }
   }
   if (b.matches('[data-sim]')) return submit(true);
   if (b.matches('[data-new]')) {
