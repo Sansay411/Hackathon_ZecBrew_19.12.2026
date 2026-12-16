@@ -1,7 +1,8 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { config, unsafeConfigError } from './config.js';
+import { bindAccessScope } from './auth.js';
+import { config, unsafeConfigError, listenHost } from './config.js';
 import { openDb } from './db.js';
 import { CafeService } from './services/orders.js';
 import { RateService } from './zcash/rates.js';
@@ -21,16 +22,19 @@ if (unsafe) {
 const root = path.dirname(fileURLToPath(import.meta.url));
 
 const db = openDb(config.dbPath);
-const rates = new RateService({ fiat: config.fiat, fixedRate: config.fixedRate, ...config.rates });
-rates.start();
+const rates = new RateService({ fiat: config.fiat, fixedRate: config.fixedRate, ...config.rates,
+  log: { warn: () => console.warn('[rates] Нет свежего курса ZEC.') },
+});
 const cafe = new CafeService({ db, rates, config });
 
-if (config.devAuth) {
-  // Тестовая команда для работы в браузере без Telegram.
-  cafe.upsertStaff({ tg_id: 1001, name: 'Айгерим (владелец)', role: 'owner' });
-  cafe.upsertStaff({ tg_id: 1002, name: 'Тимур (бариста)', role: 'barista' });
-  cafe.upsertStaff({ tg_id: 1003, name: 'Сауле (бухгалтер)', role: 'accountant' });
+try {
+  bindAccessScope(cafe, config);
+} catch {
+  console.error('⛔ Проверьте DB_PATH. Для каждой сети, провайдера и режима входа нужна отдельная БД.');
+  db.close();
+  process.exit(1);
 }
+rates.start();
 
 const z = config.zcash;
 function makeProvider() {
@@ -44,12 +48,18 @@ function makeProvider() {
   if (z.provider !== 'mock') throw new Error(`PAYMENT_PROVIDER: mock | devtool | rpc, а не «${z.provider}»`);
   return new MockProvider();
 }
-const watcher = new PaymentWatcher({ orders: cafe, provider: makeProvider(), minConf: z.minConf, pollMs: z.pollMs });
+const watcher = new PaymentWatcher({ orders: cafe, provider: makeProvider(), minConf: z.minConf, pollMs: z.pollMs,
+  // Provider errors can contain wallet paths, viewing data or RPC URLs.
+  log: { info() {}, error: () => console.error('[watcher] Ошибка сверки. Проверьте подключение к сети и настройки кошелька.') },
+});
 watcher.start();
 
 const app = express();
 app.disable('x-powered-by');
-app.use((_req, res, next) => { res.set('Referrer-Policy', 'no-referrer'); next(); });
+app.use((_req, res, next) => {
+  res.set({ 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });
+  next();
+});
 app.locals.watcher = watcher;
 app.use('/api/public', createPublicApi({ cafe, config, rates }));
 app.use('/api', createApi({ cafe, config, watcher, rates }));
@@ -59,7 +69,7 @@ const three = path.join(root, '..', 'node_modules', 'three');
 app.use('/vendor/three/build', express.static(path.join(three, 'build'), { maxAge: '7d' }));
 app.use('/vendor/three/jsm', express.static(path.join(three, 'examples', 'jsm'), { maxAge: '7d' }));
 
-app.listen(config.port, config.devAuth ? '127.0.0.1' : undefined, () => {
+app.listen(config.port, listenHost(config), () => {
   console.log(`☕ ${config.cafeName}: http://localhost:${config.port}`);
   console.log(`   платежи: ${z.provider}${z.provider === 'devtool' ? ` (${z.lightwalletd})` : ''}, сеть: ${z.network}, подтверждений: ${z.minConf}, валюта: ${config.fiat.toUpperCase()}`);
   if (config.devAuth) console.log('   DEV_AUTH=1: вход без Telegram, роли переключаются вверху страницы');
@@ -67,7 +77,7 @@ app.listen(config.port, config.devAuth ? '127.0.0.1' : undefined, () => {
 
 if (config.botToken) {
   const { bot } = createBot({ cafe, config, watcher });
-  bot.start({ onStart: (me) => console.log(`   бот: @${me.username}`) }).catch((e) => console.error('[bot]', e.message));
+  bot.start({ onStart: (me) => console.log(`   бот: @${me.username}`) }).catch(() => console.error('[bot] Не удалось запустить бота; проверьте BOT_TOKEN и подключение.'));
   const stop = () => bot.stop().finally(() => process.exit(0));
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
