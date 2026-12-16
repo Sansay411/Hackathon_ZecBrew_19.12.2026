@@ -6,6 +6,11 @@ import { simulateDemoOrder } from './services/simulation.js';
 
 const startOfDay = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
 
+const html = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const itemText = i => html(`${i.emoji || ''} ${i.name}`.trim());
+const safeError = e => [400, 404, 409, 429].includes(e?.status)
+  ? String(e.message).slice(0, 180) : 'Не удалось выполнить действие. Проверьте заказы в кассе.';
+
 const ROLE_NAME = { owner: 'владелец', barista: 'бариста', accountant: 'бухгалтер' };
 
 export function money(v, fiat) {
@@ -17,9 +22,9 @@ export function money(v, fiat) {
  * Нативный режим кассы прямо в чате: инлайн-клавиатура с меню, корзина, QR-счёт.
  * Плюс кнопка, открывающая Mini App (полноценный интерфейс).
  */
-export function createBot({ cafe, config, watcher, log = console }) {
-  const bot = new Bot(config.botToken);
-  bot.use((ctx, next) => ctx.chat?.type === 'private' ? next() : undefined);
+export function createBot({ cafe, config, watcher, log = console, bot = new Bot(config.botToken) }) {
+  bot.use((ctx, next) => ctx.chat?.type === 'private' && ctx.from && !ctx.from.is_bot
+    && ctx.from.id === ctx.chat.id ? next() : undefined);
   const activeOrder = (id, userId) => {
     const o = cafe.getOrder(id);
     return o && (cafe.roleOf(userId) !== 'barista' || o.created_at >= startOfDay()) ? o : null;
@@ -49,7 +54,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
       kb.row();
     }
     if (total > 0) kb.text(`💳 Выставить счёт · ${money(total, fiat)}`, 'checkout').row().text('Очистить', 'clear');
-    const lines = menu.filter((m) => cart.get(m.id)).map((m) => `${m.emoji} ${m.name} × ${cart.get(m.id)}`);
+    const lines = menu.filter((m) => cart.get(m.id)).map((m) => `${itemText(m)} × ${cart.get(m.id)}`);
     const text = lines.length
       ? `<b>Новый заказ</b>\n${lines.join('\n')}\n\nИтого: <b>${money(total, fiat)}</b>`
       : '<b>Новый заказ</b>\nВыберите напитки:';
@@ -67,17 +72,17 @@ export function createBot({ cafe, config, watcher, log = console }) {
     const role = cafe.roleOf(ctx.from.id);
     if (!role) {
       return ctx.reply(
-        `☕ <b>${config.cafeName}</b> — касса с оплатой в Zcash.\n\nВы пока не в команде. Ваш Telegram ID: <code>${ctx.from.id}</code>\nПередайте его владельцу кофейни.`,
+        `☕ <b>${html(config.cafeName)}</b> — касса с оплатой в Zcash.\n\nВы пока не в команде. Ваш Telegram ID: <code>${ctx.from.id}</code>\nПередайте его владельцу кофейни.`,
         { parse_mode: 'HTML' },
       );
     }
     const cmds = {
       barista: '/new — новый заказ\n/orders — заказы смены',
-      accountant: '/report — выручка за сегодня\n/report 7 — за 7 дней\n/key — ключ просмотра',
-      owner: '/new — новый заказ\n/orders — заказы\n/report — выручка\n/staff — сотрудники\n/key — ключ просмотра',
+      accountant: '/report — выручка за сегодня\n/report 7 — за 7 дней',
+      owner: '/new — новый заказ\n/orders — заказы\n/report — выручка\n/staff — сотрудники',
     }[role];
     await ctx.reply(
-      `☕ <b>${config.cafeName}</b>\nВы вошли как <b>${ROLE_NAME[role]}</b>.\n\n${cmds}`,
+      `☕ <b>${html(config.cafeName)}</b>\nВы вошли как <b>${ROLE_NAME[role]}</b>.\n\n${cmds}`,
       { parse_mode: 'HTML', reply_markup: appKeyboard() },
     );
   });
@@ -118,7 +123,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
       await ctx.deleteMessage().catch(() => {});
       await sendInvoice(ctx.chat.id, order);
     } catch (e) {
-      await ctx.answerCallbackQuery({ text: e.message, show_alert: true });
+      await ctx.answerCallbackQuery({ text: safeError(e), show_alert: true });
     }
   });
 
@@ -147,7 +152,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
   };
 
   function invoiceCaption(order) {
-    const items = order.items.map((i) => `${i.emoji} ${i.name} × ${i.qty}`).join('\n');
+    const items = order.items.map((i) => `${itemText(i)} × ${i.qty}`).join('\n');
     const until = new Date(order.expires_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     const open = order.status === 'pending';
     const conf = order.payments?.length ? Math.min(...order.payments.map((p) => p.confirmations)) : 0;
@@ -162,9 +167,9 @@ export function createBot({ cafe, config, watcher, log = console }) {
       order.phase === 'underpaid' ? `Осталось доплатить: <b>${order.remaining_zec} ZEC</b> (≈ ${money(order.remaining_fiat, order.fiat)})` : '',
       order.phase === 'confirming' ? `Подтверждений: ${conf} из ${order.min_conf}` : '',
       order.overpaid_zat ? `Переплата: ${order.overpaid_zec} ZEC` : '',
-      `Memo: <code>${order.memo}</code>`,
+      `Memo: <code>${html(order.memo)}</code>`,
       open && order.phase !== 'confirming' ? `Счёт действует до ${until}` : '',
-      order.status === 'paid' && order.txid ? `tx: <code>${order.txid.slice(0, 16)}…</code>` : '',
+      order.status === 'paid' && order.txid ? `tx: <code>${html(order.txid.slice(0, 16))}…</code>` : '',
     ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
   }
 
@@ -174,7 +179,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
       cafe.cancelOrder(ctx.match[1]);
       await ctx.answerCallbackQuery({ text: 'Отменён' });
     } catch (e) {
-      await ctx.answerCallbackQuery({ text: e.message, show_alert: true });
+      await ctx.answerCallbackQuery({ text: safeError(e), show_alert: true });
     }
   });
 
@@ -185,20 +190,22 @@ export function createBot({ cafe, config, watcher, log = console }) {
       await simulateDemoOrder({ cafe, watcher, id: order.id });
       await ctx.answerCallbackQuery({ text: 'Демо-платёж принят' });
     } catch (error) {
-      await ctx.answerCallbackQuery({ text: error.message, show_alert: true });
+      await ctx.answerCallbackQuery({ text: safeError(error), show_alert: true });
     }
   });
 
   // Обновляем карточку счёта при смене статуса (оплата пришла в том числе из Mini App).
+  const canNotify = order => order?.chat_id && ['owner', 'barista'].includes(cafe.roleOf(order.chat_id))
+    && (cafe.roleOf(order.chat_id) === 'owner' || order.created_at >= startOfDay());
   const refresh = async (order) => {
-    if (!order?.chat_id || !order?.message_id) return;
+    if (!canNotify(order) || !order.message_id) return;
     await bot.api
       .editMessageCaption(order.chat_id, order.message_id, { caption: invoiceCaption(order), parse_mode: 'HTML' })
-      .catch((e) => log.warn(`[bot] edit: ${e.description || e.message}`));
+      .catch(() => log.warn('[bot] Не удалось обновить сообщение счёта'));
   };
   cafe.on('paid', async (order) => {
     await refresh(order);
-    if (order.chat_id) {
+    if (canNotify(order)) {
       await bot.api
         .sendMessage(order.chat_id, order.paid_late
           ? `✅ <b>${order.code}</b> оплачен, но уже после истечения счёта. Проверьте, что клиент ещё ждёт заказ.`
@@ -216,7 +223,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
   const notified = new Map(); // order.id → последняя фаза, о которой написали
   cafe.on('payment', async (order) => {
     await refresh(order);
-    if (!order.chat_id || notified.get(order.id) === `${order.phase}:${order.seen_zat}`) return;
+    if (!canNotify(order) || notified.get(order.id) === `${order.phase}:${order.seen_zat}`) return;
     notified.set(order.id, `${order.phase}:${order.seen_zat}`);
     const reply = { parse_mode: 'HTML', reply_to_message_id: order.message_id || undefined };
     if (order.phase === 'underpaid') {
@@ -234,12 +241,11 @@ export function createBot({ cafe, config, watcher, log = console }) {
     }
   });
 
-  // Платёж без кода заказа и без совпадения по сумме — сообщаем владельцам.
-  cafe.on('unmatched', async (p) => {
+  // Private note text and transaction IDs belong in the authenticated report, not chat history.
+  cafe.on('unmatched', async () => {
     for (const id of config.ownerIds) {
-      await bot.api
-        .sendMessage(id, `❓ Пришло ${p.zec} ZEC без привязки к заказу.\nmemo: <code>${p.memo || '—'}</code>\ntx: <code>${p.txid}</code>`, { parse_mode: 'HTML' })
-        .catch(() => {});
+      await bot.api.sendMessage(id, 'Поступление без привязки к заказу. Проверьте раздел «Выручка».',
+        { reply_markup: appKeyboard() }).catch(() => {});
     }
   });
 
@@ -260,7 +266,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
     from.setHours(0, 0, 0, 0);
     from.setDate(from.getDate() - (days - 1));
     const rep = cafe.report({ from: from.toISOString() });
-    const top = rep.byItem.slice(0, 5).map((i) => `${i.emoji} ${i.name}: ${i.qty} шт · ${money(i.fiat, fiat)}`);
+    const top = rep.byItem.slice(0, 5).map((i) => `${itemText(i)}: ${i.qty} шт · ${money(i.fiat, fiat)}`);
     await ctx.reply(
       [
         `📊 <b>Выручка за ${days === 1 ? 'сегодня' : `${days} дн.`}</b>`,
@@ -273,12 +279,9 @@ export function createBot({ cafe, config, watcher, log = console }) {
   });
 
   bot.command('key', roleGuard(['owner', 'accountant']), async (ctx) => {
-    const ufvk = cafe.viewingKey();
-    if (!ufvk) return ctx.reply('Ключ просмотра не задан. Владелец может указать его в настройках кассы.');
-    await ctx.reply(
-      `🔑 <b>Ключ просмотра (UFVK)</b>\nИмпортируйте в кошелёк (Zingo, Zashi, Ywallet) в режиме «только просмотр», чтобы видеть все поступления без права трат.\n\n<code>${ufvk}</code>`,
-      { parse_mode: 'HTML', protect_content: true },
-    );
+    await ctx.reply('Ключ просмотра остаётся на сервере. Поступления доступны в разделе «Выручка».', {
+      reply_markup: appKeyboard(),
+    });
   });
 
   // ---------- Экран гостя и самозаказ ----------
@@ -312,16 +315,16 @@ export function createBot({ cafe, config, watcher, log = console }) {
         return ctx.reply(`Удалён: ${id}`);
       }
     } catch (e) {
-      return ctx.reply(e.message);
+      return ctx.reply(safeError(e));
     }
-    const list = cafe.listStaff().map((s) => `• <code>${s.tg_id}</code> ${s.name || ''} — ${ROLE_NAME[s.role]}`);
+    const list = cafe.listStaff().map((s) => `• <code>${s.tg_id}</code> ${html(s.name)} — ${ROLE_NAME[s.role]}`);
     await ctx.reply(
       `<b>Сотрудники</b>\n${list.join('\n') || 'пусто'}\n\nДобавить: <code>/staff add ID barista|accountant|owner Имя</code>\nУдалить: <code>/staff rm ID</code>`,
       { parse_mode: 'HTML' },
     );
   });
 
-  bot.catch((err) => log.error('[bot]', err.error?.message || err.message));
+  bot.catch(() => log.error('[bot] Не удалось обработать обновление Telegram'));
 
   bot.api
     .setMyCommands([
@@ -330,7 +333,6 @@ export function createBot({ cafe, config, watcher, log = console }) {
       { command: 'report', description: 'Выручка' },
       { command: 'screen', description: 'Экран гостя и QR самозаказа' },
       { command: 'staff', description: 'Сотрудники (владелец)' },
-      { command: 'key', description: 'Ключ просмотра' },
     ])
     .catch(() => {});
   if (canWebApp) {

@@ -197,7 +197,6 @@ const TABS = {
   pos: { icon: 'cup', label: 'Касса', roles: ['owner', 'barista', 'demo'] },
   orders: { icon: 'receipt', label: 'Заказы', roles: ['owner', 'barista', 'accountant', 'demo'] },
   report: { icon: 'chart', label: 'Выручка', roles: ['owner', 'accountant'] },
-  key: { icon: 'key', label: 'Ключ', roles: ['accountant'] },
   settings: { icon: 'settings', label: 'Настройки', roles: ['owner'] },
 };
 const tabsForRole = () => Object.keys(TABS).filter((t) => TABS[t].roles.includes(state.role));
@@ -284,7 +283,7 @@ function go(tab, { restore = true } = {}) {
   back.hide();
   main.hide();
   renderTabbar();
-  ({ pos: renderPos, orders: renderOrders, report: renderReport, key: renderKey, settings: renderSettings })[tab]();
+  ({ pos: renderPos, orders: renderOrders, report: renderReport, settings: renderSettings })[tab]();
   if (cloudMode && tab === 'orders') setCloudCartButton(showCloudBasket);
 }
 
@@ -1503,41 +1502,24 @@ async function renderReport() {
   });
 }
 
-// ================= Ключ просмотра =================
-async function renderKey() {
-  view(`${topbar('Ключ просмотра')}<div class="splash"><div class="spinner"></div></div>`);
-  const { ufvk, qr, error } = await api('/viewing-key').catch((e) => ({ error: e.message }));
-  if (state.tab !== 'key') return;
-  if (error) return view(`${topbar('Ключ просмотра')}<div class="empty">${esc(error)}</div>`);
-  const el = view(`${topbar('Ключ просмотра')}
-    <div class="section-title">Unified Full Viewing Key</div>
-    ${ufvk ? `
-      <div class="qr-card" style="width:min(64vw,240px)"><img src="${qr}" alt="QR ключа просмотра" /></div>
-      <div class="section"><button class="cell tap" data-copy="${esc(ufvk)}" data-label="Ключ скопирован"><div class="body mono">${esc(ufvk)}</div></button></div>
-      <p class="section-foot">Импортируйте ключ в кошелёк в режиме «только просмотр». Вы увидите все поступления кофейни, но потратить средства с ним нельзя.</p>`
-    : `<div class="empty"><div class="e">${svg('key', 42)}</div>Владелец ещё не добавил ключ просмотра</div>`}
-  `);
-  el.addEventListener('click', onCopyClick);
-}
-
 // ================= Настройки (владелец) =================
 async function renderSettings() {
   view(`${topbar('Настройки')}<div class="splash"><div class="spinner"></div></div>`);
   const results = await Promise.all([
-    api('/staff'), api('/menu?all=1'), api('/viewing-key'), api('/zcash/status').catch(() => ({})),
+    api('/staff'), api('/menu?all=1'), api('/zcash/status').catch(() => ({})),
     api('/display').catch(() => ({})),
   ]).catch((error) => {
     if (state.tab === 'settings') view(`${topbar('Настройки')}<div class="empty">${esc(error.message)}</div>`);
   });
   if (!results) return;
-  const [staff, menu, key, zs, disp] = results;
+  const [staff, menu, zs, disp] = results;
   const rt = await api('/rate').catch(() => ({ sources: {}, dropped: [] }));
   if (state.tab !== 'settings') return;
   const roleName = { owner: 'Владелец', barista: 'Бариста', accountant: 'Бухгалтер' };
   const c = state.me.cafe;
   const el = view(`${topbar('Настройки')}
     <nav class="settings-jump" aria-label="Разделы настроек">
-      <a href="#staff">Команда</a><a href="#menu">Меню</a><a href="#rate">Курс</a><a href="#payments">Оплата</a><a href="#screen">Экран гостя</a><a href="#key">Ключ</a>
+      <a href="#staff">Команда</a><a href="#menu">Меню</a><a href="#rate">Курс</a><a href="#payments">Оплата</a><a href="#screen">Экран гостя</a>
     </nav>
     <h2 class="section-title" id="staff">Команда</h2>
     <div class="section">
@@ -1591,9 +1573,8 @@ async function renderSettings() {
       <div class="cell"><div class="body">Состояние</div><span class="val">${zs.lastError
         ? `<span style="color:var(--danger)">${svg('alert', 16)} ${esc(zs.lastError.slice(0, 80))}</span>`
         : zs.lastSyncAt ? `${svg('check', 16)} Блок ${zs.tip ?? '—'} · ${time(zs.lastSyncAt)}` : '…'}</span></div>
-      <button class="cell tap" data-copy="${esc(c.address)}" data-label="Адрес скопирован"><div class="body"><div class="label">Адрес</div><div class="desc mono">${esc(short(c.address, 16, 10))}</div></div></button>
     </div>
-    <p class="section-foot">Адрес и узел настраиваются на сервере. Ключ для расходования средств не нужен.</p>
+    <p class="section-foot">Для оплаты используйте QR конкретного заказа. Ключи настраиваются только на сервере.</p>
 
     <h2 class="section-title" id="screen">Экран гостя и самозаказ</h2>
     <div class="section guest-links">
@@ -1606,9 +1587,6 @@ async function renderSettings() {
     </div>
     <p class="section-foot">Экран гостя открывается без входа в Telegram по секретной ссылке. Он видит только текущий счёт: позиции, сумму и QR.</p>
 
-    <h2 class="section-title" id="key">Ключ просмотра для бухгалтера</h2>
-    <div class="section"><div class="cell"><textarea id="ufvk" aria-label="Ключ просмотра для бухгалтера" placeholder="uview1… или uviewtest1…">${esc(key.ufvk || '')}</textarea></div>
-      <button class="cell action" data-savekey>Сохранить ключ</button></div>
   `);
 
   el.addEventListener('click', async (e) => {
@@ -1621,13 +1599,6 @@ async function renderSettings() {
     if (e.target.closest('[data-rotate]') && (await confirmDialog('Сменить ссылки экрана гостя? Старые QR на столиках перестанут работать.'))) {
       await api('/display/rotate', { method: 'POST' }).catch((err) => toast(err.message));
       return renderSettings();
-    }
-    if (e.target.closest('[data-savekey]')) {
-      try {
-        await api('/viewing-key', { method: 'PUT', body: { ufvk: $('#ufvk').value } });
-        haptic('success');
-        toast('Ключ сохранён');
-      } catch (err) { haptic('error'); toast(err.message); }
     }
   });
   el.addEventListener('change', async (e) => {
