@@ -132,3 +132,70 @@ test('UFVK: частичная оплата, порог подтверждени
   assert.equal(cafe.getOrder(a.id).received_zat, a.amount_zat);
   assert.equal(cafe.getOrder(a.id).payments.length, 2);
 });
+
+test('бухгалтер: по выходу, а не по чеку; полные txid, фактическое memo, сеть и ссылка', async (t) => {
+  const { cafe, reader, watcher, db } = shop(t);
+  const a = await cafe.createOrder(invoice);
+  const b = await cafe.createOrder(invoice);
+  const notes = [output(a), output(b, { index: 1, memo: 'кофе, спасибо!' })];
+  reader.received = async () => notes;
+  await watcher.tick();
+  const report = () => cafe.report(period).reconciliation;
+  const rep = report();
+  assert.equal(rep.source, 'devtool');
+  assert.equal(rep.network, 'test');
+  assert.ok(rep.synced_at);
+  assert.equal(rep.rows.length, 2);
+  assert.deepEqual(rep.rows[0], {
+    code: b.code, txid: notes[1].txid, pool: 'orchard', output_index: 1,
+    zat: b.amount_zat, zec: b.amount_zec, memo: notes[1].memo, height: 101, confirmations: 1, match: 'address',
+    status: 'verified', explorer_url: 'https://testnet.cipherscan.app/tx/' + notes[1].txid,
+  });
+  assert.equal(rep.rows[1].memo, '');
+  assert.equal(rep.rows[1].txid, rep.rows[0].txid);
+  assert.ok(!JSON.stringify(rep).includes(a.address));
+  db.prepare('UPDATE payments SET zat = zat + 1 WHERE order_id = ?').run(a.id);
+  assert.equal(report().rows[1].status, 'mismatch');
+  assert.equal(report().rows[1].explorer_url, null);
+  db.prepare("UPDATE payments SET memo = 'changed' WHERE order_id = ?").run(b.id);
+  assert.equal(report().rows[0].status, 'mismatch');
+  await watcher.tick();
+  assert.equal(cafe.report(period).summary.orders, 0, 'расхождения не остаются в выручке');
+});
+
+test('бухгалтер: неподтверждённая, пропавшая, устаревшая нота и ошибка sync не подтверждают чек', async (t) => {
+  const { cafe, reader, watcher } = shop(t);
+  const a = await cafe.createOrder(invoice);
+  const state = () => cafe.report(period).reconciliation.rows[0].status;
+  reader.received = async () => [output(a, { height: null, confirmations: 0 })];
+  await watcher.tick();
+  assert.equal(state(), 'pending');
+  reader.received = async () => [];
+  await watcher.tick();
+  assert.equal(state(), 'missing');
+  reader.received = async () => [output(a)];
+  await watcher.tick();
+  assert.equal(state(), 'verified');
+  reader.lastSync = Date.now() - 3 * 60_000;
+  await watcher.tick();
+  assert.equal(state(), 'unavailable');
+  reader.lastSync = Date.now();
+  await watcher.tick();
+  assert.equal(state(), 'verified');
+  reader.received = async () => { throw new Error('offline'); };
+  await watcher.tick();
+  assert.equal(state(), 'unavailable');
+  assert.equal(cafe.getOrder(a.id).status, 'paid', 'недоступность сети не равна откату блока');
+});
+
+test('mock и RPC не получают метку UFVK или ссылку на мнимую транзакцию', async (t) => {
+  for (const provider of ['mock', 'rpc']) {
+    const { cafe } = shop(t, { provider });
+    const a = await cafe.createOrder(invoice);
+    cafe.ingestPayments([output(a, { memo: a.memo })]);
+    const rep = cafe.report(period).reconciliation;
+    assert.equal(rep.synced_at, null);
+    assert.equal(rep.rows[0].status, provider === 'mock' ? 'simulated' : 'unverified');
+    assert.equal(rep.rows[0].explorer_url, null);
+  }
+});

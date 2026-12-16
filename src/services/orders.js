@@ -4,7 +4,7 @@ import { tx } from '../db.js';
 import { HttpError } from '../errors.js';
 import { buildPaymentUri, formatZec, zatFromFiat } from '../zcash/zip321.js';
 import { DevtoolAllocator } from '../zcash/diversified.js';
-import { applySnapshot, walletSnapshot } from '../zcash/reconciliation.js';
+import { applySnapshot, reconciliationReport, walletSnapshot } from '../zcash/reconciliation.js';
 import { attributeNote, noteKey } from '../zcash/watcher.js';
 
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -191,12 +191,12 @@ export class CafeService extends EventEmitter {
   }
 
   /** Devtool передаёт полный снимок; RPC и mock работают с общим адресом и memo. */
-  ingestPayments(notes, { minConf = this.config.zcash.minConf ?? 1, provider } = {}) {
+  ingestPayments(notes, { minConf = this.config.zcash.minConf ?? 1, provider, syncedAt } = {}) {
     this.invalidateSnapshot();
     if ((provider && provider !== this.provider) || (this.provider === 'devtool' && !provider)) {
       throw new Error('Провайдер платежей не совпадает с настройкой кассы');
     }
-    const snapshot = this.provider === 'devtool' ? walletSnapshot(notes, minConf) : null;
+    const snapshot = this.provider === 'devtool' ? walletSnapshot(notes, minConf, syncedAt) : null;
     const touched = new Set();
     const unmatched = [];
     const events = [];
@@ -375,6 +375,10 @@ export class CafeService extends EventEmitter {
       from, to, fiat: this.config.fiat,
       summary: { ...summary, zec: formatZec(summary.zat), fx_diff: Math.round(fxDiff * 100) / 100 },
       byItem, byDay, payments, attention, unmatched,
+      reconciliation: reconciliationReport(this.db, {
+        from, to, source: this.provider, network: this.network, snapshot: this.snapshot,
+        maxAgeMs: Math.max(120_000, 2 * (this.config.zcash.syncMs ?? 0) + 2 * (this.config.zcash.pollMs ?? 0)),
+      }),
     };
   }
 }
