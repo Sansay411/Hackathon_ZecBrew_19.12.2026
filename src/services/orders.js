@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import { tx } from '../db.js';
 import { HttpError } from '../errors.js';
 import { buildPaymentUri, formatZec, zatFromFiat } from '../zcash/zip321.js';
+import { DevtoolAllocator } from '../zcash/diversified.js';
+import { applySnapshot, reconciliationReport, walletSnapshot } from '../zcash/reconciliation.js';
 import { attributeNote, noteKey } from '../zcash/watcher.js';
 
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -22,11 +24,14 @@ const nowIso = () => new Date().toISOString();
  *          'unmatched' — с платежом, который не удалось привязать ни к одному заказу.
  */
 export class CafeService extends EventEmitter {
-  constructor({ db, rates, config }) {
+  constructor({ db, rates, config, allocator }) {
     super();
     this.db = db;
     this.rates = rates;
     this.config = config;
+    this.provider = config.zcash.provider ?? 'mock';
+    this.network = config.zcash.network ?? 'test';
+    if (this.provider === 'devtool') this.allocator = allocator ?? new DevtoolAllocator(config.zcash);
   }
 
   // ---------- Меню ----------
@@ -101,6 +106,19 @@ export class CafeService extends EventEmitter {
     return this.getSetting('ufvk') || this.config.zcash.ufvk || null;
   }
 
+  // Закрепляем кассу за проверенным кошельком только внутри транзакции после успешного
+  // generate-address или sync. Иначе пустой снимок другого UFVK выглядел бы как откат сети.
+  #bindWallet() {
+    const key = 'devtool_wallet_fingerprint';
+    const ufvk = this.config.zcash.ufvk;
+    if (!ufvk) throw new HttpError(503, 'Для привязки кассы нужен UFVK');
+    const digest = crypto.createHash('sha256').update(this.network + ':' + ufvk).digest('hex');
+    this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(key, digest);
+    if (this.getSetting(key) !== digest) {
+      throw new HttpError(503, 'Эта база кассы привязана к другому кошельку. Укажите отдельный DB_PATH.');
+    }
+  }
+
   // ---------- Заказы ----------
   async createOrder({ items, baristaId = null, chatId = null, tipFiat = 0, source = 'till' }) {
     if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'Пустой заказ');
@@ -120,7 +138,8 @@ export class CafeService extends EventEmitter {
     if (tip < 0 || tip > total / 2) throw new HttpError(400, 'Чаевые: от 0 до 50% чека');
     total += tip;
     if (!['till', 'self'].includes(source)) throw new HttpError(400, 'source: till | self');
-    const address = this.config.zcash.address;
+    // Без нового проверенного receiver нет счёта. Нельзя тихо откатиться к общему адресу.
+    const address = this.allocator ? await this.allocator.next() : this.config.zcash.address;
     if (!address) throw new HttpError(500, 'Не задан ZCASH_ADDRESS');
 
     // Курс фиксируется в счёте на всё время его жизни: клиент платит ровно то, что на QR.
@@ -132,14 +151,19 @@ export class CafeService extends EventEmitter {
     const expires = new Date(created.getTime() + this.config.orderTtlMin * 60_000);
 
     const id = tx(this.db, () => {
+      if (this.allocator) this.#bindWallet();
+      if (this.allocator && (address === this.config.zcash.address ||
+          this.db.prepare('SELECT 1 FROM orders WHERE address = ?').get(address))) {
+        throw new HttpError(503, 'Кошелёк вернул уже использованный адрес');
+      }
       const { lastInsertRowid } = this.db
         .prepare(
           `INSERT INTO orders (code, barista_id, total_fiat, fiat, rate, rate_market, rate_at, rate_source, amount_zat,
-             address, memo, status, created_at, expires_at, chat_id, tip_fiat, source)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+             address, memo, status, created_at, expires_at, chat_id, tip_fiat, source, payment_provider, payment_network)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(code, baristaId, total, this.config.fiat, rate, market, at, rateSource, amountZat, address, memo,
-          created.toISOString(), expires.toISOString(), chatId, tip, source);
+          created.toISOString(), expires.toISOString(), chatId, tip, source, this.provider, this.network);
       const ins = this.db.prepare(
         'INSERT INTO order_items (order_id, item_id, name, emoji, qty, price_fiat) VALUES (?, ?, ?, ?, ?, ?)',
       );
@@ -154,7 +178,7 @@ export class CafeService extends EventEmitter {
     if (!o) return null;
     o.items = this.db.prepare('SELECT item_id, name, emoji, qty, price_fiat FROM order_items WHERE order_id = ?').all(o.id);
     o.payments = this.db
-      .prepare('SELECT txid, pool, zat, memo, match, confirmations, height, seen_at FROM payments WHERE order_id = ? ORDER BY id')
+      .prepare('SELECT txid, pool, zat, memo, match, confirmations, height, seen_at FROM payments WHERE active = 1 AND order_id = ? ORDER BY id')
       .all(o.id)
       .map((p) => ({ ...p, zec: formatZec(p.zat) }));
     return decorate(o, this.config);
@@ -176,70 +200,89 @@ export class CafeService extends EventEmitter {
     return this.db.prepare(sql).all(...args, Math.min(Number(limit) || 50, 500)).map((o) => decorate(o, this.config));
   }
 
-  /**
-   * Принимает актуальный список полученных нот от провайдера.
-   * Новая нота записывается в payments и привязывается к заказу (memo → сумма), у известных
-   * обновляются подтверждения. Затем пересчитываются затронутые заказы.
-   * Возвращает заказы, у которых изменилось состояние.
-   */
-  ingestPayments(notes, { minConf = 1 } = {}) {
-    const since = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+  invalidateSnapshot() {
+    this.snapshot = null;
+  }
+
+  /** Devtool передаёт полный снимок; RPC и mock работают с общим адресом и memo. */
+  ingestPayments(notes, { minConf = this.config.zcash.minConf ?? 1, provider, syncedAt } = {}) {
+    this.invalidateSnapshot();
+    if ((provider && provider !== this.provider) || (this.provider === 'devtool' && !provider)) {
+      throw new Error('Провайдер платежей не совпадает с настройкой кассы');
+    }
+    const snapshot = this.provider === 'devtool' ? walletSnapshot(notes, minConf, syncedAt) : null;
     const touched = new Set();
     const unmatched = [];
+    const events = [];
     tx(this.db, () => {
-      const recent = this.db.prepare('SELECT * FROM orders WHERE created_at >= ? ORDER BY id DESC').all(since);
-      const find = this.db.prepare('SELECT id, order_id, confirmations, height FROM payments WHERE note_key = ?');
-      const ins = this.db.prepare(
-        `INSERT INTO payments (note_key, txid, pool, output_index, zat, memo, order_id, match, confirmations, height, seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      const upd = this.db.prepare('UPDATE payments SET confirmations = ?, height = ? WHERE id = ?');
-      for (const n of notes) {
-        if (!(n.zat > 0)) continue;
-        const key = noteKey(n);
-        const conf = Math.max(0, Number(n.confirmations) || 0);
-        const height = n.height ?? null;
-        const row = find.get(key);
-        if (row) {
-          if (row.confirmations !== conf || row.height !== height) {
-            upd.run(conf, height, row.id);
-            if (row.order_id) touched.add(row.order_id);
-          }
-          continue;
-        }
-        const { order, match } = attributeNote(n, recent);
-        ins.run(key, n.txid, n.pool ?? '', n.index ?? 0, n.zat, n.memo || '', order?.id ?? null, match, conf, height, nowIso());
-        if (order) {
-          touched.add(order.id);
-          order.seen_zat = (order.seen_zat || 0) + n.zat; // чтобы вторая нота без memo не «угадала» тот же заказ
-        } else unmatched.push({ ...n, zec: formatZec(n.zat) });
+      if (snapshot) {
+        this.#bindWallet();
+        applySnapshot(this.db, this.network, snapshot, touched, unmatched);
+      } else {
+        this.ingestSharedAddress(notes, touched, unmatched);
       }
+      for (const id of touched) this.recompute(id, minConf, events);
     });
-    const changed = [];
-    for (const id of touched) {
-      const o = this.recompute(id, minConf);
-      if (o) changed.push(o);
-    }
+    this.snapshot = snapshot;
+    for (const [event, order] of events) this.emit(event, order);
     for (const p of unmatched) this.emit('unmatched', p);
-    return changed;
+    return events.map(([, order]) => order);
+  }
+
+  ingestSharedAddress(notes, touched, unmatched) {
+    const since = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+    const recent = this.db.prepare('SELECT * FROM orders WHERE created_at >= ? AND payment_provider = ? AND payment_network = ? ORDER BY id DESC').all(since, this.provider, this.network);
+    const find = this.db.prepare('SELECT id, order_id, confirmations, height FROM payments WHERE note_key = ? AND provider = ? AND network = ?');
+    const ins = this.db.prepare(
+      `INSERT INTO payments (note_key, txid, pool, output_index, zat, memo, order_id, match, confirmations, height, seen_at, provider, network)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const upd = this.db.prepare('UPDATE payments SET confirmations = ?, height = ? WHERE id = ?');
+    for (const n of notes) {
+      if (!(n.zat > 0)) continue;
+      const key = noteKey(n);
+      const conf = Math.max(0, Number(n.confirmations) || 0);
+      const height = n.height ?? null;
+      const row = find.get(key, this.provider, this.network);
+      if (row) {
+        if (row.confirmations !== conf || row.height !== height) {
+          upd.run(conf, height, row.id);
+          if (row.order_id) touched.add(row.order_id);
+        }
+        continue;
+      }
+      const { order, match } = attributeNote(n, recent);
+      ins.run(key, n.txid, n.pool ?? '', n.index ?? 0, n.zat, n.memo || '', order?.id ?? null, match, conf, height, nowIso(), this.provider, this.network);
+      if (order) {
+        touched.add(order.id);
+        order.seen_zat = (order.seen_zat || 0) + n.zat; // чтобы вторая нота без memo не «угадала» тот же заказ
+      } else unmatched.push({ ...n, zec: formatZec(n.zat) });
+    }
   }
 
   /** Пересчитывает состояние заказа по его платежам. Возвращает заказ, если что-то поменялось. */
-  recompute(id, minConf = 1) {
+  recompute(id, minConf = 1, events = null) {
     const before = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(id));
     if (!before) return null;
     const { seen, confirmed, first } = this.db
       .prepare(
         `SELECT COALESCE(SUM(zat),0) AS seen,
                 COALESCE(SUM(CASE WHEN confirmations >= ? THEN zat ELSE 0 END),0) AS confirmed,
-                (SELECT txid FROM payments WHERE order_id = ? ORDER BY id LIMIT 1) AS first
-         FROM payments WHERE order_id = ?`,
+                (SELECT txid FROM payments WHERE order_id = ? AND active = 1 AND confirmations >= ? ORDER BY id LIMIT 1) AS first
+         FROM payments WHERE order_id = ? AND active = 1`,
       )
-      .get(minConf, before.id, before.id);
+      .get(minConf, before.id, minConf, before.id);
 
     let event = null;
     const tol = this.config.zcash.toleranceZat || 0;
-    if (['pending', 'expired'].includes(before.status) && confirmed + tol >= before.amount_zat) {
+    const covered = confirmed > 0 && confirmed + tol >= before.amount_zat;
+    if (before.payment_provider === 'devtool' && before.status === 'paid' && !covered) {
+      // Реорганизация цепочки: чек перестаёт считаться выручкой.
+      const status = before.expires_at <= nowIso() ? 'expired' : 'pending';
+      this.db.prepare(`UPDATE orders SET status=?, received_zat=?, seen_zat=?, txid=NULL,
+        paid_at=NULL, paid_rate=NULL, paid_late=0 WHERE id=?`).run(status, confirmed, seen, before.id);
+      event = 'payment';
+    } else if (['pending', 'expired'].includes(before.status) && covered) {
       this.db
         .prepare(
           `UPDATE orders SET status = 'paid', txid = ?, received_zat = ?, seen_zat = ?, paid_at = ?, paid_late = ?, paid_rate = ?
@@ -250,12 +293,15 @@ export class CafeService extends EventEmitter {
       event = 'paid';
     } else {
       const received = before.status === 'paid' ? confirmed : before.received_zat;
-      if (seen === before.seen_zat && received === before.received_zat) return null;
-      this.db.prepare('UPDATE orders SET seen_zat = ?, received_zat = ? WHERE id = ?').run(seen, received, before.id);
+      const primary = before.status === 'paid' ? this.txidFor(before.id, first) : before.txid;
+      if (seen === before.seen_zat && received === before.received_zat && primary === before.txid) return null;
+      this.db.prepare('UPDATE orders SET seen_zat = ?, received_zat = ?, txid = ? WHERE id = ?')
+        .run(seen, received, primary, before.id);
       event = 'payment';
     }
     const order = this.getOrder(before.id);
-    this.emit(event, order);
+    if (events) events.push([event, order]);
+    else this.emit(event, order);
     return order;
   }
 
@@ -347,6 +393,10 @@ export class CafeService extends EventEmitter {
       from, to, fiat: this.config.fiat,
       summary: { ...summary, zec: formatZec(summary.zat), fx_diff: Math.round(fxDiff * 100) / 100 },
       byItem, byDay, payments, attention, unmatched,
+      reconciliation: reconciliationReport(this.db, {
+        from, to, source: this.provider, network: this.network, snapshot: this.snapshot,
+        maxAgeMs: Math.max(120_000, 2 * (this.config.zcash.syncMs ?? 0) + 2 * (this.config.zcash.pollMs ?? 0)),
+      }),
     };
   }
 }

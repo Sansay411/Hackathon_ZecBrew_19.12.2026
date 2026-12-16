@@ -157,11 +157,14 @@ export class PaymentWatcher {
     try {
       this.orders.expire();
       const notes = await this.provider.received();
-      const changed = this.orders.ingestPayments(notes, { minConf: this.minConf });
+      const changed = this.orders.ingestPayments(notes, {
+        minConf: this.minConf, provider: this.provider.name, syncedAt: this.provider.lastSync,
+      });
       for (const o of changed) this.log.info(`[watcher] ${o.code}: ${o.phase} (${o.seen_zat}/${o.amount_zat} zat)`);
       this.status.tip = (await this.provider.tip?.().catch(() => null)) ?? this.status.tip;
       Object.assign(this.status, { lastSyncAt: new Date().toISOString(), lastError: null, notes: notes.length });
     } catch (e) {
+      this.orders.invalidateSnapshot?.();
       if (this.status.lastError !== e.message) this.log.error(`[watcher] ${e.message}`);
       this.status.lastError = e.message;
     } finally {

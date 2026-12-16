@@ -2,6 +2,28 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 
+const PAYMENTS = `
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY,
+  note_key TEXT NOT NULL,
+  txid TEXT NOT NULL,
+  pool TEXT NOT NULL DEFAULT '',
+  output_index INTEGER NOT NULL DEFAULT 0,
+  zat INTEGER NOT NULL,
+  memo TEXT NOT NULL DEFAULT '',
+  order_id INTEGER REFERENCES orders(id),
+  match TEXT NOT NULL CHECK (match IN ('memo','amount','address','none')),
+  confirmations INTEGER NOT NULL DEFAULT 0,
+  height INTEGER,
+  seen_at TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT 'legacy',
+  network TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  UNIQUE (note_key, provider, network)
+);
+CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);
+`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS menu_items (
   id INTEGER PRIMARY KEY,
@@ -47,21 +69,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   qty INTEGER NOT NULL,
   price_fiat REAL NOT NULL
 );
-CREATE TABLE IF NOT EXISTS payments (
-  id INTEGER PRIMARY KEY,
-  note_key TEXT NOT NULL UNIQUE,
-  txid TEXT NOT NULL,
-  pool TEXT NOT NULL DEFAULT '',
-  output_index INTEGER NOT NULL DEFAULT 0,
-  zat INTEGER NOT NULL,
-  memo TEXT NOT NULL DEFAULT '',
-  order_id INTEGER REFERENCES orders(id),
-  match TEXT NOT NULL CHECK (match IN ('memo','amount','none')),
-  confirmations INTEGER NOT NULL DEFAULT 0,
-  height INTEGER,
-  seen_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);
+${PAYMENTS}
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -112,6 +120,23 @@ function migrate(db) {
   // tip_fiat — чаевые клиента (входят в total_fiat); source — откуда заказ: till (касса) | self (телефон клиента).
   if (!cols.has('tip_fiat')) db.exec('ALTER TABLE orders ADD COLUMN tip_fiat REAL NOT NULL DEFAULT 0');
   if (!cols.has('source')) db.exec("ALTER TABLE orders ADD COLUMN source TEXT NOT NULL DEFAULT 'till'");
+  // Старые счета не выдавались через generate-address: не приписываем им этот источник.
+  if (!cols.has('payment_provider')) db.exec("ALTER TABLE orders ADD COLUMN payment_provider TEXT NOT NULL DEFAULT 'legacy'");
+  if (!cols.has('payment_network')) db.exec("ALTER TABLE orders ADD COLUMN payment_network TEXT NOT NULL DEFAULT ''");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS unique_invoice_ua ON orders(address) WHERE payment_provider = 'devtool'");
+
+  // Расширяем CHECK(match) атомарно, сохраняя note_key и все прежние привязки.
+  if (!db.prepare('PRAGMA table_info(payments)').all().some((c) => c.name === 'provider')) {
+    tx(db, () => db.exec(`
+      DROP INDEX IF EXISTS idx_payments_order;
+      ALTER TABLE payments RENAME TO pre_address_payments;
+      ${PAYMENTS}
+      INSERT INTO payments (id, note_key, txid, pool, output_index, zat, memo, order_id, match, confirmations, height, seen_at)
+        SELECT id, note_key, txid, pool, output_index, zat, memo, order_id, match, confirmations, height, seen_at
+        FROM pre_address_payments;
+      DROP TABLE pre_address_payments;
+    `));
+  }
   db.exec(`UPDATE orders SET seen_zat = received_zat WHERE status = 'paid' AND seen_zat = 0 AND received_zat IS NOT NULL`);
 }
 
