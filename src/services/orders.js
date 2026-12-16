@@ -106,6 +106,19 @@ export class CafeService extends EventEmitter {
     return this.getSetting('ufvk') || this.config.zcash.ufvk || null;
   }
 
+  // Закрепляем кассу за проверенным кошельком только внутри транзакции после успешного
+  // generate-address или sync. Иначе пустой снимок другого UFVK выглядел бы как откат сети.
+  #bindWallet() {
+    const key = 'devtool_wallet_fingerprint';
+    const ufvk = this.config.zcash.ufvk;
+    if (!ufvk) throw new HttpError(503, 'Для привязки кассы нужен UFVK');
+    const digest = crypto.createHash('sha256').update(this.network + ':' + ufvk).digest('hex');
+    this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(key, digest);
+    if (this.getSetting(key) !== digest) {
+      throw new HttpError(503, 'Эта база кассы привязана к другому кошельку. Укажите отдельный DB_PATH.');
+    }
+  }
+
   // ---------- Заказы ----------
   async createOrder({ items, baristaId = null, chatId = null, tipFiat = 0, source = 'till' }) {
     if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'Пустой заказ');
@@ -138,6 +151,7 @@ export class CafeService extends EventEmitter {
     const expires = new Date(created.getTime() + this.config.orderTtlMin * 60_000);
 
     const id = tx(this.db, () => {
+      if (this.allocator) this.#bindWallet();
       if (this.allocator && (address === this.config.zcash.address ||
           this.db.prepare('SELECT 1 FROM orders WHERE address = ?').get(address))) {
         throw new HttpError(503, 'Кошелёк вернул уже использованный адрес');
@@ -201,8 +215,12 @@ export class CafeService extends EventEmitter {
     const unmatched = [];
     const events = [];
     tx(this.db, () => {
-      if (snapshot) applySnapshot(this.db, this.network, snapshot, touched, unmatched);
-      else this.ingestSharedAddress(notes, touched, unmatched);
+      if (snapshot) {
+        this.#bindWallet();
+        applySnapshot(this.db, this.network, snapshot, touched, unmatched);
+      } else {
+        this.ingestSharedAddress(notes, touched, unmatched);
+      }
       for (const id of touched) this.recompute(id, minConf, events);
     });
     this.snapshot = snapshot;

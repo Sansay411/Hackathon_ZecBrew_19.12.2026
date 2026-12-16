@@ -11,10 +11,10 @@ import { PaymentWatcher } from '../src/zcash/watcher.js';
 const invoice = { items: [{ id: 1, qty: 1 }] };
 const period = { from: '2000-01-01T00:00:00.000Z' };
 
-function shop(t, { db = openDb(), provider = 'devtool', network = 'test', minConf = 1, allocator } = {}) {
+function shop(t, { db = openDb(), provider = 'devtool', network = 'test', ufvk = 'uviewtest1fixture', minConf = 1, allocator } = {}) {
   const config = {
     cafeName: 'Test', fiat: 'kzt', orderTtlMin: 15, ownerIds: [],
-    zcash: { network, provider, address: 'utest1shared', minConf },
+    zcash: { network, provider, ufvk, address: 'utest1shared', minConf },
   };
   let i = 0;
   const cafe = new CafeService({
@@ -197,5 +197,21 @@ test('mock и RPC не получают метку UFVK или ссылку на
     assert.equal(rep.synced_at, null);
     assert.equal(rep.rows[0].status, provider === 'mock' ? 'simulated' : 'unverified');
     assert.equal(rep.rows[0].explorer_url, null);
+  }
+});
+
+test('смена UFVK или сети в той же БД не отменяет проведённый платёж', async (t) => {
+  const { cafe, reader, watcher, db } = shop(t);
+  const a = await cafe.createOrder(invoice);
+  reader.received = async () => [output(a)];
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).status, 'paid');
+  const settings = db.prepare('SELECT * FROM settings').all();
+  assert.ok(!JSON.stringify(settings).includes(cafe.config.zcash.ufvk));
+  for (const opts of [{ ufvk: 'uviewtest1other' }, { network: 'main' }]) {
+    const other = shop(t, { db, ...opts }).cafe;
+    assert.throws(() => other.ingestPayments([], { provider: 'devtool' }), /DB_PATH/);
+    await assert.rejects(other.createOrder(invoice), /DB_PATH/);
+    assert.equal(cafe.getOrder(a.id).status, 'paid');
   }
 });
