@@ -102,7 +102,7 @@ export class CafeService extends EventEmitter {
   }
 
   // ---------- Заказы ----------
-  async createOrder({ items, baristaId = null, chatId = null }) {
+  async createOrder({ items, baristaId = null, chatId = null, tipFiat = 0, source = 'till' }) {
     if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'Пустой заказ');
     const menu = new Map(this.listMenu().map((m) => [m.id, m]));
     const lines = [];
@@ -115,11 +115,16 @@ export class CafeService extends EventEmitter {
       total += m.price_fiat * q;
       lines.push({ ...m, qty: q });
     }
+    // Чаевые: от 0 до половины чека, целыми единицами валюты. Входят в сумму счёта.
+    const tip = Math.round(Number(tipFiat) || 0);
+    if (tip < 0 || tip > total / 2) throw new HttpError(400, 'Чаевые: от 0 до 50% чека');
+    total += tip;
+    if (!['till', 'self'].includes(source)) throw new HttpError(400, 'source: till | self');
     const address = this.config.zcash.address;
     if (!address) throw new HttpError(500, 'Не задан ZCASH_ADDRESS');
 
     // Курс фиксируется в счёте на всё время его жизни: клиент платит ровно то, что на QR.
-    const { rate, market = rate, source, at = null } = await this.rates.get();
+    const { rate, market = rate, source: rateSource, at = null } = await this.rates.get();
     const amountZat = zatFromFiat(total, rate);
     const code = genCode();
     const memo = `${this.config.cafeName} ${code}`;
@@ -130,11 +135,11 @@ export class CafeService extends EventEmitter {
       const { lastInsertRowid } = this.db
         .prepare(
           `INSERT INTO orders (code, barista_id, total_fiat, fiat, rate, rate_market, rate_at, rate_source, amount_zat,
-             address, memo, status, created_at, expires_at, chat_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+             address, memo, status, created_at, expires_at, chat_id, tip_fiat, source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
         )
-        .run(code, baristaId, total, this.config.fiat, rate, market, at, source, amountZat, address, memo,
-          created.toISOString(), expires.toISOString(), chatId);
+        .run(code, baristaId, total, this.config.fiat, rate, market, at, rateSource, amountZat, address, memo,
+          created.toISOString(), expires.toISOString(), chatId, tip, source);
       const ins = this.db.prepare(
         'INSERT INTO order_items (order_id, item_id, name, emoji, qty, price_fiat) VALUES (?, ?, ?, ?, ?, ?)',
       );

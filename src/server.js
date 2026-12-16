@@ -9,6 +9,7 @@ import { MockProvider, PaymentWatcher, RpcProvider } from './zcash/watcher.js';
 import { DevtoolProvider } from './zcash/devtool.js';
 import { LightwalletdClient } from './zcash/lightwalletd.js';
 import { createApi } from './api.js';
+import { createPublicApi } from './display.js';
 import { createBot } from './bot.js';
 
 const unsafe = unsafeConfigError();
@@ -48,8 +49,14 @@ watcher.start();
 
 const app = express();
 app.disable('x-powered-by');
+app.locals.watcher = watcher;
+app.use('/api/public', createPublicApi({ cafe, config, rates }));
 app.use('/api', createApi({ cafe, config, watcher, rates }));
 app.use(express.static(path.join(root, '..', 'web'), { extensions: ['html'] }));
+// three.js для 3D-сцен экрана клиента: раздаём локально, чтобы касса работала без внешних CDN.
+const three = path.join(root, '..', 'node_modules', 'three');
+app.use('/vendor/three/build', express.static(path.join(three, 'build'), { maxAge: '7d' }));
+app.use('/vendor/three/jsm', express.static(path.join(three, 'examples', 'jsm'), { maxAge: '7d' }));
 
 app.listen(config.port, () => {
   console.log(`☕ ${config.cafeName}: http://localhost:${config.port}`);

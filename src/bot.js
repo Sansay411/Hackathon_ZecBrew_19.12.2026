@@ -1,6 +1,7 @@
 import { Bot, InlineKeyboard, InputFile } from 'grammy';
 import QRCode from 'qrcode';
 import { formatZec } from './zcash/zip321.js';
+import { displayToken } from './display.js';
 
 const ROLE_NAME = { owner: 'владелец', barista: 'бариста', accountant: 'бухгалтер' };
 
@@ -270,6 +271,24 @@ export function createBot({ cafe, config, watcher, log = console }) {
     );
   });
 
+  // ---------- Экран гостя и самозаказ ----------
+  bot.command('screen', roleGuard(['owner', 'barista']), async (ctx) => {
+    const t = displayToken(cafe);
+    const displayUrl = `${config.publicUrl}/customer?t=${t}`;
+    const orderUrl = `${config.publicUrl}/customer?t=${t}&mode=order`;
+    const png = await QRCode.toBuffer(orderUrl, { margin: 2, width: 720, errorCorrectionLevel: 'M' });
+    const kb = new InlineKeyboard();
+    if (canWebApp) kb.url('🖥 Экран у кассы', displayUrl).row().webApp('📱 Самозаказ', orderUrl);
+    await ctx.replyWithPhoto(new InputFile(png, 'zecbrew-table.png'), {
+      caption: `<b>QR на столик</b>: гость сканирует, выбирает напиток в 3D и сам платит shielded ZEC.\n\n`
+        + `Экран у кассы (откройте на планшете или втором мониторе):\n<code>${displayUrl}</code>\n\n`
+        + 'Ссылки секретные: владелец может сменить их в настройках кассы.',
+      parse_mode: 'HTML',
+      protect_content: true,
+      reply_markup: canWebApp ? kb : undefined,
+    });
+  });
+
   // ---------- Сотрудники ----------
   bot.command('staff', roleGuard(['owner']), async (ctx) => {
     const [cmd, id, role, ...name] = (ctx.match || '').split(/\s+/).filter(Boolean);
@@ -299,6 +318,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
       { command: 'new', description: 'Новый заказ' },
       { command: 'orders', description: 'Последние заказы' },
       { command: 'report', description: 'Выручка' },
+      { command: 'screen', description: 'Экран гостя и QR самозаказа' },
       { command: 'staff', description: 'Сотрудники (владелец)' },
       { command: 'key', description: 'Ключ просмотра' },
     ])

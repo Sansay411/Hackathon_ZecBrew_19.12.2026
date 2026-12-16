@@ -109,6 +109,9 @@ function migrate(db) {
   if (!cols.has('rate_at')) db.exec('ALTER TABLE orders ADD COLUMN rate_at TEXT');
   // paid_rate — рыночный курс в момент зачисления (для курсовой разницы у поздних оплат).
   if (!cols.has('paid_rate')) db.exec('ALTER TABLE orders ADD COLUMN paid_rate REAL');
+  // tip_fiat — чаевые клиента (входят в total_fiat); source — откуда заказ: till (касса) | self (телефон клиента).
+  if (!cols.has('tip_fiat')) db.exec('ALTER TABLE orders ADD COLUMN tip_fiat REAL NOT NULL DEFAULT 0');
+  if (!cols.has('source')) db.exec("ALTER TABLE orders ADD COLUMN source TEXT NOT NULL DEFAULT 'till'");
   db.exec(`UPDATE orders SET seen_zat = received_zat WHERE status = 'paid' AND seen_zat = 0 AND received_zat IS NOT NULL`);
 }
 

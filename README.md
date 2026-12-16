@@ -40,20 +40,31 @@ Roles are enforced server-side:
 
 ### What existed before the event and what was built during it
 
-Built **before** Build Weekend (15–18 Dec 2026, the first git commit of this repo):
+Built **before** Build Weekend (15–18 Dec 2026). Baseline commit `f3d191e` (16 Dec):
 the order/role/report core, ZIP-321 QR, payment watcher with `mock` / `devtool` / `rpc` providers,
 a dependency-free lightwalletd gRPC client, live ZEC rate (median of 3 sources), Telegram bot and Mini App, tests.
+
+Also built **before** the event, in the commits right after the baseline (16 Dec):
+- premium dark UI for the till (graphite, Zcash gold, violet glass), tablet layout with a sticky cart, coin-rain and
+  "glass vault" animation on payment;
+- 12 3D icons for the menu and UI (`web/assets/3d`, generated with Codex);
+- the **guest screen** (`/customer`): a second display at the till that shows the bill and QR, plus a procedural
+  three.js scene (glass cup with drink layers, golden stirrer, steam, ZEC coins falling into the cup);
+- **self-order from the guest's phone** (`/customer?mode=order`): pick a drink in the 3D "cutout", tips 0–15 %,
+  pay with ZEC, watch the drink being prepared; secret per-cafe link with rotation, rate limit, HMAC key per order;
+- `/screen` bot command (table QR), tips and order source in the database, tests for the public API.
 
 Built **during** Build Weekend (19–20 Dec): see commits after the baseline commit.
 <!-- TODO: перед сабмитом перечислите здесь, что сделано за выходные (тема Wallet/Kaspi, экран клиента, чаевые, testnet-прогон…). -->
 
-Reused third-party code: only the npm dependencies in `package.json` (express, grammy, qrcode; all MIT) and the
+Reused third-party code: only the npm dependencies in `package.json` (express, grammy, qrcode, three.js; all MIT) and the
 external `zcash-devtool` binary (MIT/Apache-2.0), which is called as a separate process, not vendored.
 
 ### Use of AI
 
 <!-- TODO: проверьте и поправьте под то, как было на самом деле. -->
-AI assistants (Claude, Codex) were used: Codex generated the logo images (`prompts.json` in the design folder),
+AI assistants (Claude, Codex) were used: Codex generated the logo images (`prompts.json` in the design folder) and the
+3D icons in `web/assets/3d`,
 and an AI coding assistant wrote a large share of the code and documentation from the author's specs. The author
 designed the product, the role/key model and the payment flow, reviewed and tested all code, and can explain
 any part of it.
@@ -116,6 +127,10 @@ Payments are simulated with the "🧪 Демо" buttons, but go through **the sa
 (mempool → confirmations → paid; also underpay / overpay / no-memo variants).
 The rate is live; offline, set `ZEC_RATE=150000` in `env.demo`.
 
+Guest screen: press **🖥 Экран гостя** in the till header (or Owner → Settings → "Экран гостя и самозаказ").
+Open it on a second monitor or tablet: every bill the barista issues appears there with the QR.
+The same settings section has the table QR for **self-order from the phone**.
+
 ### B. Real testnet payments
 
 ```bash
@@ -136,7 +151,7 @@ Create a bill at http://localhost:3000, scan the QR with a testnet wallet and pa
 2. Expose port 3000 over HTTPS: `cloudflared tunnel --url http://localhost:3000` (or ngrok).
 3. In `.env`: `BOT_TOKEN`, `PUBLIC_URL=<tunnel URL>`, `OWNER_TG_IDS=<your Telegram id>`, **`DEV_AUTH=0`**.
    (The server refuses to start with `DEV_AUTH=1` together with a bot token or a public URL.)
-4. `npm start`. The bot gets a "Касса" menu button (Mini App) and `/new`, `/orders`, `/report`, `/staff`, `/key`.
+4. `npm start`. The bot gets a "Касса" menu button (Mini App) and `/new`, `/orders`, `/report`, `/screen`, `/staff`, `/key`.
 
 ## 6. Testing
 

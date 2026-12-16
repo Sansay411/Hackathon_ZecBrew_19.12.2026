@@ -60,7 +60,11 @@ src/
   zcash/watcher.js   опрос узла и сопоставление платежей с заказами
   auth.js            проверка initData Telegram Mini App, роли
   api.js             REST API для Mini App
-  bot.js             бот на grammY: касса в чате, уведомления, отчёты
+  bot.js             бот на grammY: касса в чате, уведомления, отчёты, /screen
+  display.js         экран гостя и самозаказ: доступ по секретной ссылке кафе
 web/                 Mini App (чистый JS, без сборки)
+  customer.*         экран гостя (/customer) и самозаказ с телефона (/customer?mode=order)
+  scene3d.js         3D-сцена на three.js: стакан, напиток, мешалка, монеты ZEC
+  assets/3d/         3D-иконки (сгенерированы Codex)
 test/                node:test
 ```

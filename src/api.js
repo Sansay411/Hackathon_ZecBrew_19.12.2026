@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { authMiddleware, requireRole } from './auth.js';
 import { HttpError } from './errors.js';
 import { formatZec } from './zcash/zip321.js';
+import { mountDisplayStaff } from './display.js';
 
 const startOfDay = () => {
   const d = new Date();
@@ -140,6 +141,9 @@ export function createApi({ cafe, config, watcher, rates }) {
     cafe.setSetting('ufvk', ufvk);
     res.json({ ufvk: cafe.viewingKey() });
   });
+
+  // ----- Экран клиента: ссылка и какой заказ на нём показать -----
+  mountDisplayStaff(r, { cafe, config, staff, owner });
 
   // ----- Сотрудники (владелец) -----
   r.get('/staff', owner, (req, res) => res.json(cafe.listStaff()));
