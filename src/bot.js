@@ -1,7 +1,7 @@
 import { Bot, InlineKeyboard, InputFile } from 'grammy';
 import QRCode from 'qrcode';
 import { formatZec } from './zcash/zip321.js';
-import { displayToken } from './display.js';
+import * as screens from './display.js';
 import { simulateDemoOrder } from './services/simulation.js';
 
 const startOfDay = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
@@ -22,7 +22,8 @@ export function money(v, fiat) {
  * Нативный режим кассы прямо в чате: инлайн-клавиатура с меню, корзина, QR-счёт.
  * Плюс кнопка, открывающая Mini App (полноценный интерфейс).
  */
-export function createBot({ cafe, config, watcher, log = console, bot = new Bot(config.botToken) }) {
+export function createBot({ cafe, config, watcher, log = console, bot = new Bot(config.botToken),
+  guestToken = screens.selfServiceToken }) {
   bot.use((ctx, next) => ctx.chat?.type === 'private' && ctx.from && !ctx.from.is_bot
     && ctx.from.id === ctx.chat.id ? next() : undefined);
   const activeOrder = (id, userId) => {
@@ -30,7 +31,14 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     return o && (cafe.roleOf(userId) !== 'barista' || o.created_at >= startOfDay()) ? o : null;
   };
   const carts = new Map(); // chatId -> Map(itemId -> qty)
-  const canWebApp = config.publicUrl.startsWith('https://');
+  const canWebApp = !config.devAuth && config.publicUrl.startsWith('https://');
+  const simulated = config.zcash.provider === 'mock';
+  const unit = !simulated && config.zcash.network === 'test' ? 'TAZ' : 'ZEC';
+  const mode = simulated ? 'Без списаний. Не отправляйте средства.'
+    : unit === 'TAZ' ? 'Zcash Testnet · только TAZ, не отправляйте ZEC.' : 'Zcash Mainnet · реальные ZEC.';
+  // A guest must never receive the countertop capability, even if guest links are unavailable.
+  const guestUrl = () => canWebApp && guestToken
+    ? `${config.publicUrl}/customer?t=${encodeURIComponent(guestToken(cafe))}&mode=order` : null;
   const fiat = config.fiat;
 
   const cartOf = (chatId) => {
@@ -70,19 +78,29 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   bot.command('start', async (ctx) => {
     const role = cafe.roleOf(ctx.from.id);
+    const url = role ? (canWebApp ? `${config.publicUrl}/` : null) : guestUrl();
+    const text = role ? 'Открыть кассу' : 'Заказать кофе';
+    if (url) {
+      // A shared menu button would send guests to the staff login. /start also renews a rotated link.
+      await ctx.api.setChatMenuButton({
+        chat_id: ctx.chat.id, menu_button: { type: 'web_app', text, web_app: { url } },
+      }).catch(() => {});
+    }
     if (!role) {
       return ctx.reply(
-        `☕ <b>${html(config.cafeName)}</b> — касса с оплатой в Zcash.\n\nВы пока не в команде. Ваш Telegram ID: <code>${ctx.from.id}</code>\nПередайте его владельцу кофейни.`,
-        { parse_mode: 'HTML' },
+        `☕ <b>${html(config.cafeName)}</b>\n${mode}\n\n`
+          + (url ? 'Выберите напиток и получите счёт в кофейне.' : 'Попросите у баристы QR на столике.')
+          + `\n\nДля сотрудников: ваш Telegram ID <code>${ctx.from.id}</code>.`,
+        { parse_mode: 'HTML', reply_markup: url ? new InlineKeyboard().webApp(text, url) : undefined },
       );
     }
     const cmds = {
-      barista: '/new — новый заказ\n/orders — заказы смены',
+      barista: '/new — новый заказ\n/orders — заказы смены\n/screen — QR самозаказа',
       accountant: '/report — выручка за сегодня\n/report 7 — за 7 дней',
-      owner: '/new — новый заказ\n/orders — заказы\n/report — выручка\n/staff — сотрудники',
+      owner: '/new — новый заказ\n/orders — заказы\n/screen — QR самозаказа\n/report — выручка\n/staff — сотрудники',
     }[role];
     await ctx.reply(
-      `☕ <b>${html(config.cafeName)}</b>\nВы вошли как <b>${ROLE_NAME[role]}</b>.\n\n${cmds}`,
+      `☕ <b>${html(config.cafeName)}</b>\n${mode}\nВы вошли как <b>${ROLE_NAME[role]}</b>.\n\n${cmds}`,
       { parse_mode: 'HTML', reply_markup: appKeyboard() },
     );
   });
@@ -286,19 +304,20 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   // ---------- Экран гостя и самозаказ ----------
   bot.command('screen', roleGuard(['owner', 'barista']), async (ctx) => {
-    const t = displayToken(cafe);
+    const orderUrl = guestUrl();
+    if (!orderUrl) return ctx.reply('Для самозаказа нужна публичная HTTPS-ссылка на кассу без DEV_AUTH.');
+    const t = screens.displayToken(cafe);
     const displayUrl = `${config.publicUrl}/customer?t=${t}`;
-    const orderUrl = `${config.publicUrl}/customer?t=${t}&mode=order`;
     const png = await QRCode.toBuffer(orderUrl, { margin: 2, width: 720, errorCorrectionLevel: 'M' });
     const kb = new InlineKeyboard();
-    if (canWebApp) kb.url('🖥 Экран у кассы', displayUrl).row().webApp('📱 Самозаказ', orderUrl);
+    kb.url('🖥 Экран у кассы', displayUrl).row().webApp('📱 Самозаказ', orderUrl);
     await ctx.replyWithPhoto(new InputFile(png, 'zecbrew-table.png'), {
-      caption: `<b>QR на столик</b>: гость сканирует, выбирает напиток в 3D и сам платит shielded ZEC.\n\n`
-        + `Экран у кассы (откройте на планшете или втором мониторе):\n<code>${displayUrl}</code>\n\n`
-        + 'Ссылки секретные: владелец может сменить их в настройках кассы.',
+      caption: `<b>QR на столик</b>: гость выбирает напиток и получает счёт. ${mode}\n\n`
+        + `Экран у кассы (откройте на планшете или втором мониторе):\n<code>${html(displayUrl)}</code>\n\n`
+        + 'Ссылку экрана не передавайте гостям. Для гостей предназначен QR.',
       parse_mode: 'HTML',
       protect_content: true,
-      reply_markup: canWebApp ? kb : undefined,
+      reply_markup: kb,
     });
   });
 
@@ -328,6 +347,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   bot.api
     .setMyCommands([
+      { command: 'start', description: 'Открыть кофейню' },
       { command: 'new', description: 'Новый заказ' },
       { command: 'orders', description: 'Последние заказы' },
       { command: 'report', description: 'Выручка' },
@@ -335,11 +355,5 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
       { command: 'staff', description: 'Сотрудники (владелец)' },
     ])
     .catch(() => {});
-  if (canWebApp) {
-    bot.api
-      .setChatMenuButton({ menu_button: { type: 'web_app', text: 'Касса', web_app: { url: `${config.publicUrl}/` } } })
-      .catch(() => {});
-  }
-
   return { bot, sendInvoice, formatZec };
 }

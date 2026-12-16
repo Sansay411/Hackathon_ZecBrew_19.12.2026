@@ -6,6 +6,7 @@ import { Bot } from 'grammy';
 import { openDb } from '../src/db.js';
 import { CafeService } from '../src/services/orders.js';
 import { createBot } from '../src/bot.js';
+import * as screens from '../src/display.js';
 
 // Exercise real grammY middleware with a recording transport: no bot token, polling or Telegram API.
 function fixture(t, options = {}) {
@@ -28,7 +29,8 @@ function fixture(t, options = {}) {
     calls.push({ method, data, message_id });
     return { ok: true, result: { message_id } };
   });
-  createBot({ cafe, config, bot });
+  const guestId = randomUUID();
+  createBot({ cafe, config, bot, guestToken: screens.selfServiceToken ?? (() => guestId) });
   const last = method => calls.findLast(c => c.method === method);
   function update(id, text, messageId, type = 'private') {
     const from = { id, is_bot: false, first_name: 'Test' };
@@ -61,4 +63,38 @@ test('grammY guards private staff commands and does not send viewing keys or unm
   await new Promise(resolve => setImmediate(resolve));
   assert.doesNotMatch(JSON.stringify(calls), /private-note|private-tx/);
   assert.doesNotMatch(readFileSync(new URL('../web/app.js', import.meta.url), 'utf8'), /viewing-key|ufvk/i);
+});
+
+test('grammY guest /start and staff /screen point to self-order, never the display secret', async t => {
+  const { cafe, last, update } = fixture(t, { zcash: { network: 'test', provider: 'devtool' } });
+  await update(104, '/start');
+  const message = last('sendMessage').data;
+  const guest = new URL(message.reply_markup.inline_keyboard[0][0].web_app.url);
+  assert.match(message.text, /Testnet.*TAZ/);
+  assert.equal(guest.origin + guest.pathname, 'https://cafe.example/customer');
+  assert.equal(guest.searchParams.get('mode'), 'order');
+  assert.ok(guest.searchParams.get('t'));
+  assert.equal(last('setChatMenuButton').data.menu_button.web_app.url, guest.href);
+  await update(104, '/screen');
+  assert.equal(last('sendPhoto'), undefined);
+  await update(102, '/screen');
+  const screen = last('sendPhoto').data;
+  const [[display], [self]] = screen.reply_markup.inline_keyboard;
+  assert.equal(screen.protect_content, true);
+  assert.equal(self.web_app.url, guest.href);
+  assert.equal(new URL(display.url).searchParams.get('t'), screens.displayToken(cafe));
+  assert.doesNotMatch(JSON.stringify(message), new RegExp(screens.displayToken(cafe)));
+  await update(102, '/start');
+  assert.equal(last('setChatMenuButton').data.menu_button.web_app.url, 'https://cafe.example/');
+});
+
+test('grammY does not ship local-only or dev-auth links into Telegram', async t => {
+  for (const options of [{ publicUrl: 'http://localhost:3000' }, { devAuth: true }]) {
+    const { last, update } = fixture(t, options);
+    await update(104, '/start');
+    assert.equal(last('sendMessage').data.reply_markup, undefined);
+    await update(101, '/screen');
+    assert.equal(last('sendPhoto'), undefined);
+    assert.equal(last('setChatMenuButton'), undefined);
+  }
 });
