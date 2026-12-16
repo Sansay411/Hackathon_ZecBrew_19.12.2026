@@ -1,15 +1,14 @@
 // ZecBrew Mini App — касса кофейни. Без сборки и фреймворков.
-import { iconHtml, ui3d } from '/icons.js';
+import { iconHtml, ui3d, svg, initTelegram } from '/icons.js';
 
-const tg = window.Telegram?.WebApp;
+const tg = await initTelegram();
 const inTg = Boolean(tg?.initData);
 if (tg) {
   tg.ready();
   tg.expand();
-  // Премиальная тёмная тема ZecBrew одинакова в Telegram и в браузере.
-  tg.setHeaderColor?.('#0b0a10');
-  tg.setBackgroundColor?.('#0b0a10');
-  tg.setBottomBarColor?.('#0b0a10');
+  tg.setHeaderColor?.('#edf4ff');
+  tg.setBackgroundColor?.('#edf4ff');
+  tg.setBottomBarColor?.('#edf4ff');
 }
 document.documentElement.classList.toggle('no-tg', !inTg);
 
@@ -53,25 +52,6 @@ async function copy(text, label = 'Скопировано') {
   toast(label);
 }
 
-// Дождь монет ZEC: момент «оплачено» на кассе.
-function coinRain(n = 22) {
-  const box = document.createElement('div');
-  box.className = 'coin-rain';
-  for (let i = 0; i < n; i++) {
-    const c = document.createElement('span');
-    c.textContent = 'Z';
-    c.style.left = `${Math.random() * 100}%`;
-    c.style.setProperty('--s', `${20 + Math.random() * 24}px`);
-    c.style.setProperty('--d', `${1.3 + Math.random() * 1.1}s`);
-    c.style.setProperty('--delay', `${Math.random() * 0.5}s`);
-    c.style.setProperty('--dx', `${(Math.random() - 0.5) * 160}px`);
-    c.style.setProperty('--rot', `${(Math.random() - 0.5) * 540}deg`);
-    box.append(c);
-  }
-  document.body.append(box);
-  setTimeout(() => box.remove(), 3200);
-}
-
 // Экран гостя: ссылку берём у сервера (в ней токен кафе) и открываем во втором окне / на втором дисплее.
 async function openGuestScreen() {
   try {
@@ -111,7 +91,7 @@ const main = {
     this.handler = onClick;
     if (inTg) {
       const mb = tg.MainButton;
-      mb.setParams({ text, color: color || '#f4b728', text_color: color ? '#ffffff' : '#2a1a00', is_active: !disabled, is_visible: true });
+      mb.setParams({ text, color: color || '#285bff', text_color: '#ffffff', is_active: !disabled, is_visible: true });
       progress ? mb.showProgress(false) : mb.hideProgress();
     } else {
       const b = $('#mainbtn');
@@ -162,11 +142,11 @@ let pollTimer = null;
 let tickTimer = null;
 
 const TABS = {
-  pos: { icon: '☕', label: 'Касса', roles: ['owner', 'barista'] },
-  orders: { icon: '🧾', label: 'Заказы', roles: ['owner', 'barista', 'accountant'] },
-  report: { icon: '📊', label: 'Выручка', roles: ['owner', 'accountant'] },
-  key: { icon: '🔑', label: 'Ключ', roles: ['accountant'] },
-  settings: { icon: '⚙️', label: 'Настройки', roles: ['owner'] },
+  pos: { icon: 'cup', label: 'Касса', roles: ['owner', 'barista'] },
+  orders: { icon: 'receipt', label: 'Заказы', roles: ['owner', 'barista', 'accountant'] },
+  report: { icon: 'chart', label: 'Выручка', roles: ['owner', 'accountant'] },
+  key: { icon: 'key', label: 'Ключ', roles: ['accountant'] },
+  settings: { icon: 'settings', label: 'Настройки', roles: ['owner'] },
 };
 const tabsForRole = () => Object.keys(TABS).filter((t) => TABS[t].roles.includes(state.role));
 
@@ -180,11 +160,16 @@ function renderTabbar() {
   const bar = $('#tabbar');
   const tabs = tabsForRole();
   const visible = tabs.length > 1 && !state.order;
+  $('#workspace').hidden = !state.role || Boolean(state.order);
+  $('#brand').innerHTML = `<img src="/assets/logo.png" alt="" /><b>${esc(state.me.cafe.name)}</b>`;
+  $('#quick').innerHTML = `
+    ${['owner', 'barista'].includes(state.role) ? `<button class="chip guest" data-guest aria-label="Открыть экран гостя">${svg('monitor', 19)}<span class="lbl">Экран гостя</span></button>` : ''}
+    <span class="chip net">${state.me.cafe.network === 'main' ? 'Mainnet' : 'Testnet'}</span>`;
   bar.hidden = !visible;
   document.body.classList.toggle('no-tabs', !visible);
   if (!visible) return;
   bar.innerHTML = tabs
-    .map((t) => `<button data-tab="${t}" class="${t === state.tab ? 'on' : ''}"><span class="i">${TABS[t].icon}</span>${TABS[t].label}</button>`)
+    .map((t) => `<button data-tab="${t}" aria-current="${t === state.tab ? 'page' : 'false'}" class="${t === state.tab ? 'on' : ''}">${svg(TABS[t].icon)}${TABS[t].label}</button>`)
     .join('');
 }
 $('#tabbar').addEventListener('click', (e) => {
@@ -199,7 +184,7 @@ function renderDevbar() {
   if (inTg || !state.me?.cafe.dev) return (bar.hidden = true);
   const cur = localStorage.getItem('zb.dev') || '1002';
   bar.hidden = false;
-  bar.innerHTML = `DEV: ${DEV_USERS.map((u) => `<button data-dev="${u.id}" class="${u.id === cur ? 'on' : ''}">${u.label}</button>`).join('')}`;
+  bar.innerHTML = `<span>DEV</span>${DEV_USERS.map((u) => `<button data-dev="${u.id}" class="${u.id === cur ? 'on' : ''}">${u.label}</button>`).join('')}`;
 }
 $('#devbar').addEventListener('click', (e) => {
   const b = e.target.closest('[data-dev]');
@@ -229,14 +214,7 @@ function view(html) {
 }
 
 function topbar(sub) {
-  const role = { owner: 'Владелец', barista: 'Бариста', accountant: 'Бухгалтер' }[state.role];
-  return `<div class="topbar">
-    <img src="/assets/logo.png" alt="" />
-    <div><div class="title">${esc(state.me.cafe.name)}</div><div class="sub">${esc(sub || role)}</div></div>
-    <div class="spacer"></div>
-    ${['owner', 'barista'].includes(state.role) ? '<button class="chip guest" data-guest title="Открыть экран гостя"><span>🖥</span><span class="lbl">Экран гостя</span></button>' : ''}
-    <span class="chip net">${state.me.cafe.network === 'main' ? 'Mainnet' : 'Testnet'}</span>
-  </div>`;
+  return `<h1 class="page-title">${esc(sub)}</h1>`;
 }
 
 // ================= Касса =================
@@ -280,58 +258,107 @@ function updateRateCell() {
     <div class="desc">1 ZEC = ${money(r.rate)}${r.mode === 'fixed' ? ' · фиксированный курс' : ` · ${Object.keys(r.sources).length} источн. · ${ago}`}</div></div>`;
 }
 
+const categoryIcons = { 'Кофе': 'cup', 'Не кофе': 'cold', 'Еда': 'cake' };
+
 function renderPos() {
   document.body.classList.add('on-pos');
   const cats = ['Все', ...new Set(state.menu.map((m) => m.category))];
-  const items = state.menu.filter((m) => state.category === 'Все' || m.category === state.category);
-  const inCart = state.menu.filter((m) => state.cart.get(m.id));
+  if (!cats.includes(state.category)) state.category = 'Все';
   const el = view(`
-    ${topbar()}
-    <div class="pos ${inCart.length ? 'has-cart' : ''}"><div class="pos-main">
-    <div class="chips">${cats.map((c) => `<button data-cat="${esc(c)}" class="${c === state.category ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>
-    <div class="grid">
-      ${items.map((m) => {
-        const q = state.cart.get(m.id) || 0;
-        return `<button class="item ${q ? 'in' : ''}" data-add="${m.id}">
-          ${q ? `<span class="qty">${q}</span>` : ''}
-          ${iconHtml(m, esc, 'art')}<span class="name">${esc(m.name)}</span><span class="price">${money(m.price_fiat)}</span>
-        </button>`;
-      }).join('')}
+    <div class="pos">
+      <section class="pos-main">
+        <div class="menu-head">
+          <h1>Меню</h1>
+          <div class="chips">${cats.map((c) => `
+            <button data-cat="${esc(c)}" aria-pressed="${c === state.category}">
+              ${categoryIcons[c] ? svg(categoryIcons[c], 18) : ''}${esc(c)}
+            </button>`).join('')}
+          </div>
+        </div>
+        <div class="grid"></div>
+      </section>
+      <aside class="pos-cart" aria-label="Заказ"></aside>
     </div>
-    </div><aside class="pos-cart">
-    ${inCart.length ? `
-      <div class="section-title">Заказ</div>
-      <div class="section">
-        ${inCart.map((m) => `<div class="cell icon">
-          <span class="ico">${iconHtml(m, esc, 'mini')}</span>
-          <div class="body"><div class="label">${esc(m.name)}</div><div class="desc">${money(m.price_fiat * state.cart.get(m.id))}</div></div>
-          <span class="stepper"><button data-sub="${m.id}" aria-label="Убрать">−</button><span>${state.cart.get(m.id)}</span><button data-add="${m.id}" aria-label="Добавить">+</button></span>
-        </div>`).join('')}
-        <div class="cell" id="rateCell"></div>
-        <button class="cell danger" data-clear>Очистить</button>
-      </div>
-      <button class="btn-gold shine checkout-wide" data-checkout>Выставить счёт · ${money(cartTotal().sum)}</button>` : `<div class="cart-empty">${ui3d('vault')}<b>Корзина пуста</b><span>Нажмите на напиток, чтобы добавить</span></div>`}
-    </aside></div>
   `);
-  updateRateCell();
-  if (inCart.length && (!state.rate || Date.now() - state.rateAt > 30_000)) loadRate();
+  renderMenu();
+  renderCart();
 
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-checkout]')) return checkout();
     const t = e.target.closest('[data-add],[data-sub],[data-cat],[data-clear]');
     if (!t) return;
-    if (t.dataset.cat) state.category = t.dataset.cat;
-    else if (t.hasAttribute('data-clear')) state.cart.clear();
+    haptic('tap');
+    if (t.hasAttribute('data-cat')) {
+      state.category = t.dataset.cat;
+      for (const chip of el.querySelectorAll('[data-cat]')) {
+        chip.setAttribute('aria-pressed', chip === t);
+      }
+      renderMenu();
+      return;
+    }
+    if (t.hasAttribute('data-clear')) state.cart.clear();
     else {
       const id = Number(t.dataset.add || t.dataset.sub);
       const q = (state.cart.get(id) || 0) + (t.dataset.add ? 1 : -1);
       q > 0 ? state.cart.set(id, Math.min(q, 99)) : state.cart.delete(id);
     }
-    haptic('tap');
-    renderPos();
+    // Keep the rest of the gallery, its WebGL viewports and the scroll position intact.
+    for (const tile of el.querySelectorAll('[data-product]')) {
+      const q = state.cart.get(Number(tile.dataset.product)) || 0;
+      tile.classList.toggle('in', q > 0);
+      const badge = $('.qty', tile);
+      badge.hidden = !q;
+      $('b', badge).textContent = q;
+    }
+    renderCart();
   });
+}
 
+function renderMenu() {
+  const items = state.menu.filter((m) => state.category === 'Все' || m.category === state.category);
+  $('.grid').innerHTML = items.map((m) => {
+    const q = state.cart.get(m.id) || 0;
+    return `<div class="item ${q ? 'in' : ''}" data-product="${m.id}">
+      <button class="pickup" data-add="${m.id}" aria-label="Добавить ${esc(m.name)}, ${money(m.price_fiat)}">
+        ${iconHtml(m, esc, 'art')}
+        <span class="name">${esc(m.name)}</span>
+        <span class="price num">${money(m.price_fiat)}</span>
+        <span class="add">${svg('plus', 20)}</span>
+      </button>
+      <button class="qty" data-sub="${m.id}" aria-label="Убрать ${esc(m.name)}" ${q ? '' : 'hidden'}>
+        ${svg('minus', 17)}<b>${q}</b>
+      </button>
+    </div>`;
+  }).join('') || '<div class="empty">В меню пока нет позиций</div>';
+}
+
+function renderCart() {
+  const inCart = state.menu.filter((m) => state.cart.get(m.id));
   const { sum, n } = cartTotal();
+  $('.pos').classList.toggle('has-cart', n > 0);
+  $('.pos-cart').innerHTML = `
+    <div class="cart-top">
+      <h2>Заказ${n ? ` <span>${n}</span>` : ''}</h2>
+      ${n ? `<button data-clear aria-label="Очистить заказ">${svg('trash', 17)} Очистить</button>` : svg('receipt', 23)}
+    </div>
+    ${n ? `
+      <div class="cart-lines">
+        ${inCart.map((m) => `<div class="cell icon">
+          <span class="ico">${iconHtml(m, esc, 'mini')}</span>
+          <div class="body"><div class="label">${esc(m.name)}</div><div class="desc">${money(m.price_fiat * state.cart.get(m.id))}</div></div>
+          <span class="stepper"><button data-sub="${m.id}" aria-label="Убрать ${esc(m.name)}">${svg('minus', 18)}</button><span>${state.cart.get(m.id)}</span><button data-add="${m.id}" aria-label="Добавить ${esc(m.name)}">${svg('plus', 18)}</button></span>
+        </div>`).join('')}
+      </div>
+      <div class="cart-total"><span>Итого</span><b class="num">${money(sum)}</b></div>
+      <div class="cell" id="rateCell"></div>
+      <button class="btn-gold checkout-wide" data-checkout>Выставить счёт ${svg('arrow', 20)}</button>`
+    : `<div class="cart-empty">
+         <div class="gift-stage">${ui3d('vault', 'present')}${svg('sparkle', 31)}${svg('sparkle', 19)}${svg('sparkle', 16)}</div>
+         <b>Заказ пока пуст</b><p>Выберите напиток или десерт в меню</p>
+       </div>`}
+  `;
+  updateRateCell();
+  if (n && (!state.rate || Date.now() - state.rateAt > 30_000)) loadRate();
   if (n) main.set(`Выставить счёт · ${money(sum)}`, checkout);
   else main.hide();
 }
@@ -339,6 +366,8 @@ function renderPos() {
 async function checkout() {
   const items = [...state.cart].map(([id, qty]) => ({ id, qty }));
   const { sum } = cartTotal();
+  const submit = $('[data-checkout]');
+  if (submit) submit.disabled = true;
   main.set(`Выставить счёт · ${money(sum)}`, null, { progress: true });
   try {
     const order = await api('/orders', { method: 'POST', body: { items } });
@@ -377,15 +406,15 @@ const sig = (o) => [o.status, o.phase, o.seen_zat, ...(o.payments || []).map((p)
 const minConfOf = (o) => (o.payments?.length ? Math.min(...o.payments.map((p) => p.confirmations)) : 0);
 
 const PHASE = {
-  awaiting: { pill: 'pending', ico: '⏳', text: 'Ожидаем оплату' },
-  underpaid: { pill: 'warn', ico: '⚠️', text: 'Недоплата' },
-  confirming: { pill: 'confirming', ico: '🔄', text: 'Платёж в сети' },
-  paid: { pill: 'paid', ico: '✅', text: 'Оплачен' },
-  paid_late: { pill: 'paid', ico: '✅', text: 'Оплачен после срока' },
-  expired: { pill: 'expired', ico: '⌛', text: 'Счёт истёк' },
-  expired_partial: { pill: 'warn', ico: '💸', text: 'Истёк с недоплатой' },
-  cancelled: { pill: 'cancelled', ico: '✖️', text: 'Заказ отменён' },
-  cancelled_paid: { pill: 'warn', ico: '💸', text: 'Отменён, деньги пришли' },
+  awaiting: { pill: 'pending', ico: svg('clock', 20), text: 'Ожидаем оплату' },
+  underpaid: { pill: 'warn', ico: svg('alert', 20), text: 'Недоплата' },
+  confirming: { pill: 'confirming', ico: svg('refresh', 20), text: 'Платёж в сети' },
+  paid: { pill: 'paid', ico: svg('check', 20), text: 'Оплачен' },
+  paid_late: { pill: 'paid', ico: svg('check', 20), text: 'Оплачен после срока' },
+  expired: { pill: 'expired', ico: svg('clock', 20), text: 'Счёт истёк' },
+  expired_partial: { pill: 'warn', ico: svg('wallet', 20), text: 'Истёк с недоплатой' },
+  cancelled: { pill: 'cancelled', ico: svg('close', 20), text: 'Заказ отменён' },
+  cancelled_paid: { pill: 'warn', ico: svg('wallet', 20), text: 'Отменён, деньги пришли' },
 };
 
 async function pollOrder() {
@@ -396,7 +425,7 @@ async function pollOrder() {
       const was = state.order.phase;
       state.order = fresh;
       if (fresh.status !== 'pending') stopTimers();
-      if (fresh.status === 'paid') { haptic('success'); coinRain(); }
+      if (fresh.status === 'paid') { haptic('success'); }
       else if (fresh.phase !== was) haptic('warning');
       renderInvoice();
     }
@@ -427,10 +456,10 @@ function paymentsHtml(o) {
 }
 
 function alertHtml(o) {
-  const refund = (z, f) => `<div class="alert warn">💸 Нужен возврат клиенту: <b>${esc(z)} ZEC</b> (≈ ${money(f)} по курсу счёта). Адрес отправителя в shielded-платеже не виден — спросите его у клиента.</div>`;
+  const refund = (z, f) => `<div class="alert warn">${svg('wallet', 18)} Нужен возврат клиенту: <b>${esc(z)} ZEC</b> (≈ ${money(f)} по курсу счёта). Адрес отправителя в shielded-платеже не виден — спросите его у клиента.</div>`;
   const fx = o.fx_diff_fiat != null && Math.abs(o.fx_diff_fiat) >= 1
     ? ` По курсу на момент зачисления это ${money(o.paid_value_fiat)} (${o.fx_diff_fiat > 0 ? '+' : ''}${money(o.fx_diff_fiat)}).` : '';
-  if (o.phase === 'paid_late') return `<div class="alert warn">⌛ Деньги пришли после истечения счёта. Убедитесь, что клиент ещё ждёт заказ.${fx}</div>${o.overpaid_zat ? refund(o.overpaid_zec, o.overpaid_fiat) : ''}`;
+  if (o.phase === 'paid_late') return `<div class="alert warn">${svg('clock', 18)} Деньги пришли после истечения счёта. Убедитесь, что клиент ещё ждёт заказ.${fx}</div>${o.overpaid_zat ? refund(o.overpaid_zec, o.overpaid_fiat) : ''}`;
   if (o.overpaid_zat) return refund(o.overpaid_zec, o.overpaid_fiat);
   if (o.phase === 'expired_partial' || o.phase === 'cancelled_paid') return refund(o.seen_zec, o.seen_fiat);
   return '';
@@ -439,23 +468,33 @@ function alertHtml(o) {
 function renderInvoice() {
   const o = state.order;
   const canAct = ['owner', 'barista'].includes(state.role);
-  const itemsHtml = o.items.map((i) => `<div class="cell"><div class="body"><div class="label">${esc(i.emoji)} ${esc(i.name)} × ${i.qty}</div></div><span class="val">${money(i.price_fiat * i.qty)}</span></div>`).join('');
+  const itemsHtml = o.items.map((i) => `<div class="cell"><div class="body"><div class="label">${esc(i.name)} <span class="hint">× ${i.qty}</span></div></div><span class="val">${money(i.price_fiat * i.qty)}</span></div>`).join('');
 
   if (o.status === 'paid') {
-    view(`
-      <div class="success">
-        <div class="vault-wrap">${ui3d('vault', 'vault')}<div class="check">✓</div></div>
-        <h2>Заказ оплачен</h2>
-        <div class="hint">${esc(o.code)} · ${time(o.paid_at)}</div>
+    const receipt = view(`
+      ${inTg ? '' : `<button class="back" data-back>${svg('back', 18)} Назад</button>`}
+      <div class="invoice paid-invoice">
+        <section class="success">
+          <div class="vault-wrap">
+            ${ui3d('vault', 'vault', 'paid')}
+            <div class="check">${svg('check', 30)}</div>
+          </div>
+          <h1>Заказ оплачен</h1>
+          <div class="hint">${esc(o.code)} · ${time(o.paid_at)}</div>
+          <div class="amount"><div class="zec">${esc(o.seen_zec)}<small>ZEC</small></div><div class="fiat">${money(o.total_fiat)}</div></div>
+        </section>
+        <section class="invoice-details">
+          ${alertHtml(o)}
+          <div class="section-title">Детали заказа</div>
+          <div class="section">${itemsHtml}${o.tip_fiat ? `<div class="cell"><div class="body"><div class="label">Чаевые</div></div><span class="val">${money(o.tip_fiat)}</span></div>` : ''}</div>
+          ${paymentsHtml(o)}
+          <div class="privacy">${svg('shield', 21)}<span>Сумма и отправитель скрыты в блокчейне</span></div>
+        </section>
       </div>
-      <div class="amount" style="padding-top:0"><div class="zec">${esc(o.seen_zec)}<small>ZEC</small></div><div class="fiat">${money(o.total_fiat)}</div></div>
-      ${alertHtml(o)}
-      <div class="center" style="margin-top:10px"><span class="shield-badge">${ui3d('shield')}Shielded-платёж · сумма и отправитель скрыты</span></div>
-      <div class="section-title">Детали</div>
-      <div class="section">${itemsHtml}${o.tip_fiat ? `<div class="cell"><div class="body"><div class="label">💜 Чаевые</div></div><span class="val">${money(o.tip_fiat)}</span></div>` : ''}</div>
-      ${paymentsHtml(o)}
-    `).addEventListener('click', onCopyClick);
-    if (canAct) main.set('Новый заказ', () => go('pos'), { color: '#31b545' });
+    `);
+    receipt.addEventListener('click', onCopyClick);
+    $('[data-back]', receipt)?.addEventListener('click', () => back.handler?.());
+    if (canAct) main.set('Новый заказ', () => go('pos'));
     else main.hide();
     return;
   }
@@ -474,35 +513,39 @@ function renderInvoice() {
   const hint = o.phase === 'confirming'
     ? 'Платёж уже в сети. Ждём подтверждение блоком — обычно 1–2 минуты.'
     : o.phase === 'underpaid'
-      ? 'QR обновлён на остаток с тем же memo — доплата приклеится к заказу.'
+      ? 'QR содержит сумму доплаты и тот же код заказа.'
       : 'Отсканируйте в Zashi, Zingo или Ywallet. Сумма и memo подставятся сами.';
   const el = view(`
+    ${inTg ? '' : `<button class="back" data-back>${svg('back', 18)} Назад</button>`}
     <div class="invoice">
-      ${inTg ? '' : `<div style="padding:0 16px"><button class="back" data-back>‹ Назад</button></div>`}
+      <section class="payment">
       <div class="center"><span id="countdown" class="pill ${ph.pill}">${pill}</span></div>
       <div class="amount">${amountHtml}</div>
-      <div class="qr-card ${payable ? '' : 'dim'}"><img src="${o.qr}" alt="QR-код оплаты" /><div class="badge"><img src="/assets/logo.png" alt="" /></div>${payable ? '<i class="scan"></i>' : ''}</div>
+      <div class="qr-card ${payable ? '' : 'dim'}"><img src="${o.qr}" alt="QR-код оплаты" /></div>
       <p class="center hint" style="margin:8px 24px 0">${hint}</p>
+      </section>
+      <section class="invoice-details">
       ${alertHtml(o)}
       <div class="actions">
-        <a class="btn" href="${esc(o.payment_uri)}"><span class="i">👛</span>В кошельке</a>
-        <button class="btn" data-copy="${esc(o.payment_uri)}" data-label="Ссылка на оплату скопирована"><span class="i">🔗</span>Ссылка</button>
-        <button class="btn" data-copy="${esc(o.address)}" data-label="Адрес скопирован"><span class="i">📋</span>Адрес</button>
+        <a class="btn" href="${esc(o.payment_uri)}">${svg('wallet')}В кошельке</a>
+        <button class="btn" data-copy="${esc(o.payment_uri)}" data-label="Ссылка на оплату скопирована">${svg('link')}Ссылка</button>
+        <button class="btn" data-copy="${esc(o.address)}" data-label="Адрес скопирован">${svg('copy')}Адрес</button>
       </div>
       <div class="section">
         <button class="cell tap" data-copy="${esc(o.code)}"><div class="body"><div class="label">Заказ</div></div><span class="val"><b>${esc(o.code)}</b></span></button>
         <button class="cell tap" data-copy="${esc(o.memo)}"><div class="body"><div class="label">Memo</div><div class="desc">${esc(o.memo)}</div></div></button>
         ${itemsHtml}
-        ${o.tip_fiat ? `<div class="cell"><div class="body"><div class="label">💜 Чаевые</div></div><span class="val">${money(o.tip_fiat)}</span></div>` : ''}
+        ${o.tip_fiat ? `<div class="cell"><div class="body"><div class="label">Чаевые</div></div><span class="val">${money(o.tip_fiat)}</span></div>` : ''}
       </div>
       ${paymentsHtml(o)}
       ${payable && canAct ? `<div class="section" style="margin-top:12px">
         ${state.me.cafe.provider === 'mock' ? `
-          <button class="cell action" data-sim="full">🧪 Демо: клиент оплатил${o.phase === 'underpaid' ? ' остаток' : ''}</button>
-          ${o.phase === 'awaiting' ? `<button class="cell action" data-sim="under">🧪 Демо: недоплата (половина)</button>
-          <button class="cell action" data-sim="nomemo">🧪 Демо: оплата без memo</button>` : ''}` : ''}
+          <button class="cell action" data-sim="full">${svg('flask', 18)} Демо: клиент оплатил${o.phase === 'underpaid' ? ' остаток' : ''}</button>
+          ${o.phase === 'awaiting' ? `<button class="cell action" data-sim="under">${svg('flask', 18)} Демо: недоплата (половина)</button>
+          <button class="cell action" data-sim="nomemo">${svg('flask', 18)} Демо: оплата без memo</button>` : ''}` : ''}
         <button class="cell danger" data-cancel>Отменить заказ</button>
       </div>` : ''}
+      </section>
     </div>
   `);
 
@@ -555,16 +598,16 @@ async function renderOrders() {
   try {
     list = await api(`/orders?limit=100${state.ordersFilter ? `&status=${state.ordersFilter}` : ''}`);
   } catch (e) {
-    return view(`${head}<div class="empty"><div class="e">⚠️</div>${esc(e.message)}</div>`);
+    return view(`${head}<div class="empty"><div class="e">${svg('alert', 42)}</div>${esc(e.message)}</div>`);
   }
   if (state.tab !== 'orders') return;
   const el = view(`${head}
     ${list.length ? `<div class="section">${list.map((o) => `
       <button class="cell icon" data-open="${o.id}">
-        <span class="ico">${(PHASE[o.phase] || PHASE.awaiting).ico}</span>
-        <div class="body"><div class="label">${esc(o.code)}${o.source === 'self' ? ' <span class="tag">📱 сам</span>' : ''}${o.tip_fiat ? ` <span class="tag violet">чаевые ${money(o.tip_fiat)}</span>` : ''}</div><div class="desc">${dateTime(o.created_at)}${['awaiting', 'paid', 'expired', 'cancelled'].includes(o.phase) ? '' : ` · ${PHASE[o.phase].text.toLowerCase()}`}</div></div>
+        <span class="ico ${(PHASE[o.phase] || PHASE.awaiting).pill}">${(PHASE[o.phase] || PHASE.awaiting).ico}</span>
+        <div class="body"><div class="label">${esc(o.code)}${o.source === 'self' ? ' <span class="tag">самозаказ</span>' : ''}${o.tip_fiat ? ` <span class="tag violet">чаевые ${money(o.tip_fiat)}</span>` : ''}</div><div class="desc">${dateTime(o.created_at)}${['awaiting', 'paid', 'expired', 'cancelled'].includes(o.phase) ? '' : ` · ${PHASE[o.phase].text.toLowerCase()}`}</div></div>
         <span class="val"><b>${money(o.total_fiat)}</b>${esc(o.amount_zec)} ZEC</span>
-      </button>`).join('')}</div>` : `<div class="empty"><div class="e">🧾</div>Заказов пока нет</div>`}
+      </button>`).join('')}</div>` : `<div class="empty"><div class="e">${svg('receipt', 42)}</div>Заказов пока нет</div>`}
   `);
   el.addEventListener('click', async (e) => {
     const f = e.target.closest('[data-f]');
@@ -591,7 +634,7 @@ async function renderReport() {
   try {
     rep = await api(`/report?days=${state.reportDays}`);
   } catch (e) {
-    return view(`${head}<div class="empty"><div class="e">⚠️</div>${esc(e.message)}</div>`);
+    return view(`${head}<div class="empty"><div class="e">${svg('alert', 42)}</div>${esc(e.message)}</div>`);
   }
   if (state.tab !== 'report') return;
   const maxDay = Math.max(1, ...rep.byDay.map((d) => d.fiat));
@@ -624,7 +667,7 @@ async function renderReport() {
       <button class="cell tap" data-copy="${esc(p.txid)}" data-label="txid скопирован"><div class="body"><div class="label">${esc(p.code)}</div><div class="desc mono">${esc(short(p.txid, 10, 6))}</div></div>
       <span class="val"><b>${money(p.total_fiat)}</b>${dateTime(p.paid_at)}</span></button>`).join('') || '<div class="cell hint">Пока пусто</div>'}
     </div>
-    <div class="section" style="margin-top:12px"><button class="cell action" data-csv>⬇️ Выгрузить CSV</button></div>
+    <div class="section" style="margin-top:12px"><button class="cell action" data-csv>${svg('download', 18)} Выгрузить CSV</button></div>
     <p class="section-foot">Суммы считаются по зачисленным платежам. Сверить их с блокчейном можно по ключу просмотра.</p>
   `);
   el.addEventListener('click', async (e) => {
@@ -660,7 +703,7 @@ async function renderKey() {
       <div class="qr-card" style="width:min(64vw,240px)"><img src="${qr}" alt="QR ключа просмотра" /></div>
       <div class="section"><button class="cell tap" data-copy="${esc(ufvk)}" data-label="Ключ скопирован"><div class="body mono">${esc(ufvk)}</div></button></div>
       <p class="section-foot">Импортируйте ключ в кошелёк в режиме «только просмотр». Вы увидите все поступления кофейни, но потратить средства с ним нельзя.</p>`
-    : `<div class="empty"><div class="e">🔑</div>Владелец ещё не добавил ключ просмотра</div>`}
+    : `<div class="empty"><div class="e">${svg('key', 42)}</div>Владелец ещё не добавил ключ просмотра</div>`}
   `);
   el.addEventListener('click', onCopyClick);
 }
@@ -686,7 +729,7 @@ async function renderSettings() {
         <label class="cell field"><span>ID</span><input name="tg_id" inputmode="numeric" placeholder="Telegram ID" required /></label>
         <label class="cell field"><span>Имя</span><input name="name" placeholder="Как подписать" /></label>
         <label class="cell field"><span>Роль</span><select name="role"><option value="barista">Бариста</option><option value="accountant">Бухгалтер</option><option value="owner">Владелец</option></select></label>
-        <button class="cell action">＋ Добавить сотрудника</button>
+        <button class="cell action">${svg('plus', 18)} Добавить сотрудника</button>
       </form>
     </div>
     <p class="section-foot">Сотрудник узнаёт свой ID, отправив /start боту.</p>
@@ -704,7 +747,7 @@ async function renderSettings() {
         <label class="cell field"><span>Название</span><input name="name" required /></label>
         <label class="cell field"><span>Категория</span><input name="category" value="Кофе" /></label>
         <label class="cell field"><span>Цена, ${SYM[state.fiat] || state.fiat}</span><input name="price_fiat" type="number" min="1" required /></label>
-        <button class="cell action">＋ Добавить позицию</button>
+        <button class="cell action">${svg('plus', 18)} Добавить позицию</button>
       </form>
     </div>
 
@@ -714,7 +757,7 @@ async function renderSettings() {
       ${rt.mode === 'fixed' ? '<div class="cell"><div class="body">Режим</div><span class="val">Фиксированный (ZEC_RATE)</span></div>' : `
       ${Object.entries(rt.sources).map(([n, v]) => `<div class="cell"><div class="body">${esc(n)}</div><span class="val">${money(v)}</span></div>`).join('')}
       ${rt.dropped.length ? `<div class="cell"><div class="body">Отброшены (расхождение)</div><span class="val">${esc(rt.dropped.join(', '))}</span></div>` : ''}
-      <div class="cell"><div class="body">Обновлён</div><span class="val">${rt.updatedAt ? time(rt.updatedAt) : '—'}${rt.fresh ? '' : ' ⚠️ устарел'}</span></div>
+      <div class="cell"><div class="body">Обновлён</div><span class="val">${rt.updatedAt ? time(rt.updatedAt) : '—'}${rt.fresh ? '' : ' · устарел'}</span></div>
       ${rt.markupPct ? `<div class="cell"><div class="body">Наценка на волатильность</div><span class="val">${rt.markupPct}%</span></div>` : ''}`}
     </div>
     <p class="section-foot">Медиана источников, обновление раз в минуту. Курс фиксируется в каждом счёте на время его жизни.</p>
@@ -726,8 +769,8 @@ async function renderSettings() {
       ${zs.lightwalletd ? `<div class="cell"><div class="body">lightwalletd</div><span class="val mono">${esc(zs.lightwalletd)}</span></div>` : ''}
       <div class="cell"><div class="body">Подтверждений до «оплачен»</div><span class="val">${zs.minConf}</span></div>
       <div class="cell"><div class="body">Состояние</div><span class="val">${zs.lastError
-        ? `<span style="color:var(--danger)">⚠️ ${esc(zs.lastError.slice(0, 80))}</span>`
-        : zs.lastSyncAt ? `✅ блок ${zs.tip ?? '—'} · ${time(zs.lastSyncAt)}` : '…'}</span></div>
+        ? `<span style="color:var(--danger)">${svg('alert', 16)} ${esc(zs.lastError.slice(0, 80))}</span>`
+        : zs.lastSyncAt ? `${svg('check', 16)} Блок ${zs.tip ?? '—'} · ${time(zs.lastSyncAt)}` : '…'}</span></div>
       <button class="cell tap" data-copy="${esc(c.address)}" data-label="Адрес скопирован"><div class="body"><div class="label">Адрес</div><div class="desc mono">${esc(short(c.address, 16, 10))}</div></div></button>
     </div>
     <p class="section-foot">Адрес и узел задаются в .env на сервере. Спенд-ключ на сервере не хранится.</p>
@@ -736,7 +779,7 @@ async function renderSettings() {
     <div class="section guest-links">
       ${disp.order_qr ? `<div class="cell guest-qr"><img src="${disp.order_qr}" alt="QR самозаказа" />
         <div class="body"><div class="label">QR на столик</div><div class="desc" style="white-space:normal">Гость сканирует камерой, выбирает напиток в 3D и сам платит ZEC. Заказ появится во вкладке «Заказы».</div></div></div>` : ''}
-      <button class="cell action" data-guest>🖥 Открыть экран у кассы</button>
+      <button class="cell action" data-guest>${svg('monitor', 18)} Открыть экран у кассы</button>
       <button class="cell tap" data-copy="${esc(disp.display_url)}" data-label="Ссылка экрана скопирована"><div class="body"><div class="label">Ссылка экрана у кассы</div><div class="desc mono">${esc(short(disp.display_url, 30, 6))}</div></div></button>
       <button class="cell tap" data-copy="${esc(disp.order_url)}" data-label="Ссылка самозаказа скопирована"><div class="body"><div class="label">Ссылка самозаказа</div><div class="desc mono">${esc(short(disp.order_url, 30, 6))}</div></div></button>
       <button class="cell danger" data-rotate>Сменить ссылки (старые перестанут работать)</button>
@@ -799,8 +842,8 @@ async function boot() {
   try {
     state.me = await api('/me');
   } catch (e) {
-    $('#tabbar').hidden = true;
-    return view(`<div class="empty"><div class="e">☕</div>${esc(e.message)}</div>`);
+    $('#workspace').hidden = true;
+    return view(`<div class="empty"><div class="e">${svg('cup', 42)}</div>${esc(e.message)}</div>`);
   }
   state.role = state.me.role;
   state.fiat = state.me.cafe.fiat;

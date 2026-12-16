@@ -1,7 +1,7 @@
 // Экран гостя ZecBrew.
 //   /customer?t=TOKEN             — дисплей у кассы: витрина, счёт с QR, «оплачено», приготовление.
 //   /customer?t=TOKEN&mode=order  — самозаказ с телефона: выбор напитка в 3D-вырезе, чаевые, оплата, статус.
-import { iconHtml, ui3d } from '/icons.js';
+import { iconHtml, iconName, ui3d, svg, initTelegram } from '/icons.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -9,9 +9,10 @@ const SYM = { kzt: '₸', usd: '$', rub: '₽', eur: '€' };
 const qs = new URLSearchParams(location.search);
 const TOKEN = qs.get('t') || '';
 const MODE = qs.get('mode') === 'order' ? 'order' : 'display';
-const tg = window.Telegram?.WebApp;
+const tg = await initTelegram();
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
 
-const S = { cafe: null, menu: [], rate: null, order: null, scene: null, sceneKind: null, three: null };
+const S = { cafe: null, menu: [], rate: null, order: null };
 const money = (v) => `${Math.round(v).toLocaleString('ru-RU')} ${SYM[S.cafe?.fiat] || ''}`;
 const vibrate = (p) => { try { tg?.HapticFeedback?.impactOccurred?.('light') ?? navigator.vibrate?.(p); } catch { /* нет вибро */ } };
 
@@ -36,60 +37,22 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-// ---------- 3D ----------
-// Сцену создаём один раз и переносим canvas между экранами, чтобы не пересоздавать WebGL-контекст.
-async function loadThree() {
-  if (S.three !== null) return S.three;
-  try {
-    const mod = await import('/scene3d.js');
-    S.three = mod.hasWebGL() ? mod : false;
-  } catch (e) {
-    console.warn('3D недоступно', e);
-    S.three = false;
-  }
-  return S.three;
-}
+// The WebP stays visible until the first successful WebGL draw.
+const SHIELD = `<span class="shield-badge">${ui3d('shield')}Сумма и адрес скрыты в блокчейне</span>`;
+const network = () => `<span class="network">${S.cafe.demo ? 'Демо' : S.cafe.network === 'main' ? 'Mainnet' : 'Testnet'}</span>`;
 
-async function mountPortal(host, item, opts = {}) {
-  const three = await loadThree();
-  host.querySelector('canvas, .fallback')?.remove();
-  if (!three) {
-    const fb = document.createElement('div');
-    fb.className = 'fallback';
-    fb.innerHTML = item ? iconHtml(item, esc, 'big') : ui3d('vault', 'big');
-    host.append(fb);
-    return null;
-  }
-  if (!S.scene) {
-    S.canvas = document.createElement('canvas');
-    S.scene = three.createCupScene(S.canvas, { interactive: true });
-  }
-  host.append(S.canvas);
-  const kind = opts.kind || (item ? three.drinkFor(item) : 'latte');
-  S.scene.setDrink(kind, { animate: S.sceneKind != null && opts.animate !== false, dir: opts.dir || 1 });
-  S.sceneKind = kind;
-  return S.scene;
+function portal(item, stage, arrows = false, direction = 1) {
+  const name = iconName(item) || (item?.category === 'Еда' ? 'croissant' : 'cappuccino');
+  const image = ui3d(name, 'sculpture', stage);
+  return `<div class="portal" id="portal" data-recipe="${name}">
+    <div class="window" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    ${image.replace('aria-hidden=', `data-direction="${direction}" data-order="${esc(S.order?.code || '')}" aria-hidden=`)}
+    ${arrows ? `<div class="swipe-hint">
+      <button data-prev aria-label="Предыдущая позиция">${svg('back')}</button>
+      <button data-next aria-label="Следующая позиция">${svg('back')}</button>
+    </div>` : ''}
+  </div>`;
 }
-
-function coinRain(n = 26) {
-  const box = document.createElement('div');
-  box.className = 'coin-rain';
-  for (let i = 0; i < n; i++) {
-    const s = document.createElement('span');
-    s.textContent = 'Z';
-    s.style.left = `${Math.random() * 100}%`;
-    s.style.setProperty('--s', `${22 + Math.random() * 26}px`);
-    s.style.setProperty('--d', `${1.4 + Math.random() * 1.2}s`);
-    s.style.setProperty('--delay', `${Math.random() * 0.6}s`);
-    s.style.setProperty('--dx', `${(Math.random() - 0.5) * 200}px`);
-    s.style.setProperty('--rot', `${(Math.random() - 0.5) * 540}deg`);
-    box.append(s);
-  }
-  document.body.append(box);
-  setTimeout(() => box.remove(), 3400);
-}
-
-const SHIELD = `<span class="shield-badge">${ui3d('shield')}Shielded · сумма и адрес скрыты</span>`;
 
 function countdown(o) {
   const left = Math.max(0, new Date(o.expires_at) - Date.now());
@@ -108,7 +71,7 @@ function statusPill(o) {
 function qrHtml(o) {
   const dim = o.status !== 'pending' || o.phase === 'confirming';
   return `<div class="qr ${dim ? 'dim' : ''}"><img class="code" src="${o.qr}" alt="QR-код оплаты ZIP-321" />
-    <div class="logo"><img src="/assets/logo.png" alt="" /></div>${dim ? '' : '<i class="scan"></i>'}</div>`;
+    </div>`;
 }
 
 const mainItem = (o) => {
@@ -162,48 +125,43 @@ function renderError(text) {
 
 function renderShowcase() {
   clearInterval(D.showcaseTimer);
-  const drinks = S.menu.filter((m) => m.category !== 'Еда');
+  const drinks = S.menu.filter(m => m.category !== 'Еда');
   const list = drinks.length ? drinks : S.menu;
   D.view = 'showcase';
+  D.showcaseI = Math.max(0, list.findIndex(m => iconName(m) === 'cappuccino'));
   $('#app').innerHTML = `
-    <section class="display">
-      <div class="left">
-        <div class="portal enter" id="portal"><i class="glow"></i></div>
-        <div class="showcase-name enter-2"><b id="scName"></b><span class="gold-text num" id="scPrice"></span></div>
-        <div class="dots" id="scDots">${list.map(() => '<i></i>').join('')}</div>
-      </div>
-      <div class="right" style="display:grid;gap:3vmin">
-        <div class="brand enter"><img src="/assets/logo.png" alt="" /><div><b>${esc(S.cafe.name)}</b><div class="muted">${S.cafe.network === 'main' ? 'Mainnet' : 'Testnet'}${S.cafe.demo ? ' · демо' : ''}</div></div></div>
-        <h1 class="enter-2">Кофе за <span class="gold-text">ZEC.</span><br/>Никто не видит, сколько и кому.</h1>
-        <p class="lead enter-3">Скажите баристе заказ: QR появится здесь. Сканируйте в Zashi, Zingo или Ywallet.</p>
-        <div class="perks enter-3">
-          <div class="perk glass">${ui3d('shield')}<div><b>Shielded-оплата</b><span>Сумма, адрес и история скрыты в блокчейне</span></div></div>
-          <div class="perk glass">${ui3d('zec_coin')}<div><b>Курс зафиксирован</b><span>${S.rate ? `1 ZEC ≈ ${money(S.rate)} · ` : ''}платите ровно сумму на QR</span></div></div>
-          <div class="perk glass">${ui3d('vault')}<div><b>Касса видит только поступления</b><span>Ключ трат никогда не попадает на сервер</span></div></div>
+    <section class="display showcase">
+      <div class="left" id="displayProduct"></div>
+      <div class="right intro">
+        ${header('')}
+        <h1>Кофе за ZEC</h1>
+        <p class="lead">Скажите бариста, что приготовить. Здесь появится QR-код для оплаты.</p>
+        <div class="perks">
+          <div class="perk">${ui3d('shield')}<div><b>Приватная оплата</b><span>Сумма и адрес скрыты в блокчейне</span></div></div>
+          <div class="perk">${ui3d('zec_coin')}<div><b>${S.rate ? `1 ZEC ≈ ${money(S.rate)}` : 'Фиксированный курс'}</b><span>Курс не изменится до конца действия счёта</span></div></div>
         </div>
       </div>
     </section>`;
-  const show = async (dir = 1) => {
-    const it = list[D.showcaseI % list.length];
-    if (!it) return;
-    const host = $('#portal');
-    const sc = await mountPortal(host, it, { dir });
-    if (D.view !== 'showcase' || !host.isConnected) return; // экран уже сменился, пока грузилась 3D-сцена
-    $('#scName').textContent = it.name;
-    $('#scPrice').textContent = money(it.price_fiat);
-    document.querySelectorAll('#scDots i').forEach((d, i) => d.classList.toggle('on', i === D.showcaseI % list.length));
-    sc?.stir(false);
-    sc?.setFill(1);
+  const show = dir => {
+    const it = list[D.showcaseI];
+    const mount = $('#displayProduct');
+    mount.innerHTML = it ? `${portal(it, 'showcase', list.length > 1, dir)}
+      <div class="showcase-name"><b>${esc(it.name)}</b><strong class="num">${money(it.price_fiat)}</strong></div>
+      <div class="dots">${list.map((_, i) => `<i class="${i === D.showcaseI ? 'on' : ''}"></i>`).join('')}</div>`
+      : ui3d('vault', 'empty-gift', 'preview');
   };
-  // Листаем витрину только после того, как первая сцена встала: иначе медленная загрузка 3D сбивает порядок.
-  show().then(() => {
-    if (D.view !== 'showcase') return;
-    clearInterval(D.showcaseTimer);
-    D.showcaseTimer = setInterval(() => {
-      D.showcaseI++;
-      show(1);
-    }, 4500);
+  const advance = dir => {
+    if (document.hidden || D.view !== 'showcase' || !list.length) return;
+    D.showcaseI = (D.showcaseI + dir + list.length) % list.length;
+    show(dir);
+  };
+  $('#displayProduct').addEventListener('click', e => {
+    if (e.target.closest('button')) advance(e.target.closest('[data-prev]') ? -1 : 1);
   });
+  show(1);
+  if (list.length > 1) D.showcaseTimer = setInterval(() => {
+    if (!motion.matches) advance(1);
+  }, 6500);
 }
 
 function renderBill(o, isNew) {
@@ -212,16 +170,17 @@ function renderBill(o, isNew) {
   const lines = o.items.map((i) => `<div class="line">${iconHtml(i, esc)}<span class="n">${esc(i.name)} <span class="muted">× ${i.qty}</span></span><span class="p num">${money(i.price_fiat * i.qty)}</span></div>`).join('');
   const amount = o.phase === 'underpaid'
     ? `<div><div class="zec num">${esc(o.remaining_zec)}<small>ZEC</small></div><div class="muted">осталось доплатить · получено ${esc(o.seen_zec)} ZEC</div></div>`
-    : `<div><div class="zec num gold-text">${esc(o.amount_zec)}<small>ZEC</small></div></div>`;
+    : `<div><div class="zec num">${esc(o.amount_zec)}<small>ZEC</small></div></div>`;
   const conf = o.phase === 'confirming' ? `<div class="progress"><i style="width:${Math.max(12, (Math.min(o.confirmations, o.min_conf) / Math.max(1, o.min_conf)) * 100)}%"></i></div>` : '';
   const help = o.phase === 'confirming'
     ? '<b>Платёж уже в сети</b><span>Ждём подтверждение блоком, обычно 1–2 минуты. Можно забирать кофе, касса сама отметит оплату.</span>'
-    : `<b>Наведите камеру кошелька</b><span>Сумма и код заказа подставятся сами. Курс зафиксирован: 1 ZEC = ${money(o.rate)}.</span><div class="wallets"><span>Zashi</span><span>Zingo</span><span>Ywallet</span></div>`;
+    : `<b>Наведите камеру кошелька</b><span>Сумма и код заказа подставятся сами. Курс зафиксирован. 1 ZEC = ${money(o.rate)}.</span><div class="wallets"><span>Zashi</span><span>Zingo</span><span>Ywallet</span></div>`;
   D.view = 'bill';
   $('#app').innerHTML = `
-    <section class="display">
+    <section class="display billing">
       <div class="left">
-        <div class="portal ${isNew ? 'enter' : ''}" id="portal"><i class="glow"></i></div>
+        ${portal(it, 'bill')}
+        <div class="showcase-name"><b>${esc(it?.name || S.cafe.name)}</b></div>
       </div>
       <div class="right bill glass ${isNew ? 'enter-2' : ''}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">${statusPill(o)}<span class="muted mono">${esc(o.code)}</span></div>
@@ -232,11 +191,6 @@ function renderBill(o, isNew) {
         <div class="qr-wrap">${qrHtml(o)}<div class="qr-help">${help}${SHIELD}</div></div>
       </div>
     </section>`;
-  mountPortal($('#portal'), it, { animate: !isNew }).then((sc) => {
-    if (!sc) return;
-    sc.stir(false);
-    sc.setFill(o.phase === 'confirming' ? 0.6 : 0.15);
-  });
 }
 
 function renderThanks(o, fresh) {
@@ -244,26 +198,16 @@ function renderThanks(o, fresh) {
   const it = mainItem(o);
   D.view = 'thanks';
   $('#app').innerHTML = `
-    <section class="display">
-      <div class="left"><div class="portal" id="portal"><i class="glow"></i></div></div>
+    <section class="display payment-success">
+      <div class="left">${portal(it, fresh ? 'brew' : 'ready')}</div>
       <div class="right thanks">
-        <div class="check pop">✓</div>
-        <h2 class="enter">Оплачено. Спасибо!</h2>
-        <div class="muted enter-2">Готовим ваш заказ</div>
-        <div class="code gold-text enter-2 mono">${esc(o.code)}</div>
-        <div class="enter-3">${SHIELD}</div>
+        <div class="check pop">${svg('check', 44)}</div>
+        <h2 class="enter">Оплачено!<br>Спасибо</h2>
+        <p class="lead">Номер вашего заказа</p>
+        <div class="code num">${esc(o.code)}</div>
+        ${SHIELD}
       </div>
     </section>`;
-  mountPortal($('#portal'), it, { animate: false }).then((sc) => {
-    if (!sc) return;
-    sc.setFill(0.15, { instant: fresh });
-    if (fresh) {
-      sc.coinsBurst(16);
-      setTimeout(() => { sc.stir(true); sc.setFill(1); }, 900);
-      setTimeout(() => sc.stir(false), 7000);
-    } else sc.setFill(1);
-  });
-  if (fresh) coinRain();
 }
 
 // =====================================================================
@@ -295,52 +239,65 @@ async function orderBoot() {
   if (tg) {
     tg.ready();
     tg.expand();
-    tg.setHeaderColor?.('#0b0a10');
-    tg.setBackgroundColor?.('#0b0a10');
+    tg.setHeaderColor?.('#eaf3ff');
+    tg.setBackgroundColor?.('#eaf3ff');
   }
   // Если заказ уже создан (перезагрузили страницу), продолжаем с него.
   try { O.saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch { O.saved = null; }
   if (O.saved?.code) return resumeOrder();
+  O.i = Math.max(0, S.menu.findIndex(m => iconName(m) === 'cappuccino'));
   renderMenu();
 }
 
 function header(sub) {
-  return `<header class="enter"><img src="/assets/logo.png" alt="" /><div class="t"><b>${esc(S.cafe.name)}</b><span>${esc(sub)}</span></div><span class="sp"></span>
-    <span class="pill off" style="font-size:12px;padding:5px 10px">${S.cafe.network === 'main' ? 'Mainnet' : 'Testnet'}</span></header>`;
+  return `<header><img src="/assets/logo.png" alt="" /><div class="t"><b>${esc(S.cafe.name)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>${network()}</header>`;
 }
 
 function renderMenu() {
   O.step = 'menu';
-  const cats = ['Все', ...new Set(S.menu.map((m) => m.category))];
+  const cats = ['Все', ...new Set(S.menu.map(m => m.category))];
   const items = visible();
   O.i = Math.min(O.i, Math.max(0, items.length - 1));
   const it = items[O.i];
   const q = it ? O.cart.get(it.id) || 0 : 0;
   const { sum, n } = cartSum();
-  $('#app').innerHTML = `<div class="order">
-    ${header('Закажите, не стоя в очереди')}
-    <div class="portal" id="portal"><i class="glow"></i>
-      <div class="swipe-hint"><button data-prev aria-label="Предыдущий">‹</button><button data-next aria-label="Следующий">›</button></div></div>
-    <div class="picked">${it ? `<div class="cat">${esc(it.category)}</div><h2>${esc(it.name)}</h2><div class="price"><b class="num">${money(it.price_fiat)}</b>${S.rate ? ` · ≈ ${(it.price_fiat / S.rate).toFixed(4)} ZEC` : ''}</div>` : '<h2>Меню пусто</h2>'}</div>
-    <div class="cats">${cats.map((c) => `<button data-cat="${esc(c)}" class="${c === O.cat ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>
-    <div class="rail" id="rail">${items.map((m, i) => `<button data-i="${i}" class="${i === O.i ? 'on' : ''}">${O.cart.get(m.id) ? `<span class="q">${O.cart.get(m.id)}</span>` : ''}${iconHtml(m, esc)}${esc(m.name)}</button>`).join('')}</div>
+  const previousScroll = $('#rail')?.scrollLeft || 0;
+  $('#app').innerHTML = `<div class="order ordering">
+    ${header('')}
+    <div class="cats">${cats.map(c => `<button data-cat="${esc(c)}" aria-pressed="${c === O.cat}">${esc(c)}</button>`).join('')}</div>
+    ${it ? portal(it, 'menu', items.length > 1, O.dir || 1) : ''}
+    <div class="picked">${it ? `<h2>${esc(it.name)}</h2>
+      <div class="price"><b class="num">${money(it.price_fiat)}</b>${S.rate ? `<span class="num">≈ ${(it.price_fiat / S.rate).toFixed(4)} ZEC</span>` : ''}</div>` : '<h2>Меню пусто</h2>'}
+    </div>
+    <div class="rail" id="rail">${items.map((m, i) => `<button data-i="${i}" aria-pressed="${i === O.i}" class="${i === O.i ? 'on' : ''}">
+      ${O.cart.get(m.id) ? `<span class="q">${O.cart.get(m.id)}</span>` : ''}${iconHtml(m, esc)}${esc(m.name)}</button>`).join('')}</div>
   </div>
   <div class="dock"><div class="row">
-    ${q ? `<span class="stepper"><button data-sub aria-label="Убрать">−</button><span>${q}</span><button data-add aria-label="Добавить">+</button></span>` : `<button class="btn-glass" data-add ${it ? '' : 'disabled'}>＋ В заказ</button>`}
-    <button class="btn-gold shine" data-cart ${n ? '' : 'disabled'}>${n ? `Заказ · ${money(sum)}` : 'Выберите напиток'}</button>
+    ${q ? `<span class="stepper"><button data-sub aria-label="Убрать">${svg('minus')}</button><span>${q}</span><button data-add aria-label="Добавить">${svg('plus')}</button></span>`
+      : `<button class="${n ? 'btn-glass' : 'btn-gold'}" data-add ${it ? '' : 'disabled'}>${svg('plus')} ${n ? 'Добавить' : 'Добавить в заказ'}</button>`}
+    ${n ? `<button class="btn-gold" data-cart>${svg('bag')} ${money(sum)}</button>` : ''}
   </div></div>`;
-  $('#rail .on')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
-  mountPortal($('#portal'), it, { dir: O.dir || 1 }).then((sc) => { sc?.stir(false); sc?.setFill(1); });
-
-  // Свайп по вырезу листает меню.
-  let x0 = null;
-  const portal = $('#portal');
-  portal.addEventListener('touchstart', (e) => (x0 = e.touches[0].clientX), { passive: true });
-  portal.addEventListener('touchend', (e) => {
+  const rail = $('#rail');
+  rail.scrollLeft = previousScroll;
+  const tile = $('.on', rail);
+  if (tile) rail.scrollTo({ left: tile.offsetLeft - (rail.clientWidth - tile.offsetWidth) / 2,
+    behavior: motion.matches || !O.dir ? 'instant' : 'smooth' });
+  const selected = $('.cats [aria-pressed=true]');
+  selected.parentElement.scrollLeft = selected.offsetLeft - (selected.parentElement.clientWidth - selected.offsetWidth) / 2;
+  const windowEl = $('#portal');
+  if (!windowEl) return;
+  let x0;
+  windowEl.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    x0 = e.clientX;
+    windowEl.setPointerCapture(e.pointerId);
+  });
+  windowEl.addEventListener('pointercancel', () => { x0 = null; });
+  windowEl.addEventListener('pointerup', e => {
     if (x0 == null) return;
-    const dx = e.changedTouches[0].clientX - x0;
+    const dx = e.clientX - x0;
     x0 = null;
-    if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
+    if (Math.abs(dx) > 45) step(dx < 0 ? 1 : -1);
   });
 }
 
@@ -402,7 +359,7 @@ function renderCart() {
   const tip = tipFor(O.tipPct, sum);
   const lines = S.menu.filter((m) => O.cart.get(m.id)).map((m) => `
     <div class="line">${iconHtml(m, esc)}<div class="n">${esc(m.name)}<small class="num">${money(m.price_fiat * O.cart.get(m.id))}</small></div>
-      <span class="stepper"><button data-line="${m.id}" data-d="-1" aria-label="Убрать">−</button><span>${O.cart.get(m.id)}</span><button data-line="${m.id}" data-d="1" aria-label="Добавить">+</button></span></div>`).join('');
+      <span class="stepper"><button data-line="${m.id}" data-d="-1" aria-label="Убрать">${svg('minus', 18)}</button><span>${O.cart.get(m.id)}</span><button data-line="${m.id}" data-d="1" aria-label="Добавить">${svg('plus', 18)}</button></span></div>`).join('');
   $('#app').innerHTML = `<div class="order">
     ${header('Ваш заказ')}
     <div class="sheet glass enter">
@@ -413,7 +370,7 @@ function renderCart() {
     </div>
     <p class="muted enter-2" style="text-align:center;font-size:13px;margin:14px 8px">Курс зафиксируется на 15 минут, когда вы нажмёте «Оплатить».</p>
   </div>
-  <div class="dock"><div class="row"><button class="btn-glass" data-back style="flex:0 0 auto;padding-inline:18px">‹</button><button class="btn-gold shine" data-checkout>Оплатить в ZEC</button></div></div>`;
+  <div class="dock"><div class="row"><button class="btn-glass" data-back aria-label="Назад">${svg('back')}</button><button class="btn-gold shine" data-checkout>Оплатить в ZEC</button></div></div>`;
 }
 
 async function checkout(btn) {
@@ -454,7 +411,8 @@ function startPoll() {
   O.poll = setInterval(async () => {
     try {
       const o = await api(`/orders/${O.saved.code}?k=${O.saved.key}`);
-      const sig = (x) => [x.status, x.phase, x.confirmations].join('|');
+      const sig = (x) => [x.status, x.phase, x.confirmations, x.remaining_zec].join('|');
+      if (O.step !== 'pay' || o.code !== S.order?.code) return;
       if (sig(o) !== sig(S.order)) renderOrderState(o);
       if (o.status !== 'pending') clearInterval(O.poll);
     } catch { /* повторим */ }
@@ -481,7 +439,7 @@ function renderOrderState(o) {
         <button class="btn-glass" data-copy="${esc(o.payment_uri)}">Ссылка</button>
         <button class="btn-glass" data-copy="${esc(o.memo)}">Memo</button>
       </div>`}
-      ${S.cafe.demo && o.status === 'pending' && o.phase !== 'confirming' ? '<button class="btn-violet" data-sim style="width:100%">🧪 Демо: я оплатил</button>' : ''}
+      ${S.cafe.demo && o.status === 'pending' && o.phase !== 'confirming' ? `<button class="btn-violet" data-sim style="width:100%">${svg('flask')} Демо: я оплатил</button>` : ''}
       ${ended ? '<button class="btn-gold" data-new style="width:100%">Новый заказ</button>' : ''}
       <div class="enter-3">${SHIELD}</div>
     </div></div>`;
@@ -493,9 +451,9 @@ function renderReady(o, fresh) {
   const lines = o.items.map((i) => `<div class="r"><span>${esc(i.name)} × ${i.qty}</span><b class="num">${money(i.price_fiat * i.qty)}</b></div>`).join('');
   $('#app').innerHTML = `<div class="order ready">
     ${header('Оплачено')}
-    <div class="portal" id="portal" style="height:40vh;min-height:260px;margin-top:5vh"><i class="glow"></i></div>
-    <div class="brew-steps"><span class="done">Оплачено</span><span id="bs2" class="on">Готовим</span><span id="bs3">Готово</span></div>
-    <h2 id="readyTitle">Готовим ваш ${esc((it?.name || 'заказ').toLowerCase())}</h2>
+    ${portal(it, fresh ? 'brew' : 'ready')}
+    <div class="brew-steps"><span class="done">Оплачено</span><span id="bs2" class="on">Готовим</span><span id="bs3">Код заказа</span></div>
+    <h2 id="readyTitle">Готовим ваш заказ</h2>
     <div class="muted">Покажите код баристе</div>
     <div class="code gold-text mono">${esc(o.code)}</div>
     <div class="receipt glass">${lines}${o.tip_fiat ? `<div class="r"><span>Чаевые</span><b class="num">${money(o.tip_fiat)}</b></div>` : ''}
@@ -508,17 +466,16 @@ function renderReady(o, fresh) {
     $('#bs2')?.classList.replace('on', 'done');
     $('#bs3')?.classList.add('on');
     const h = $('#readyTitle');
-    if (h) h.textContent = 'Готово! Заберите у баристы';
+    if (h) h.textContent = 'Заказ оплачен';
   };
-  mountPortal($('#portal'), it, { animate: false }).then((sc) => {
-    if (!sc) return fresh ? setTimeout(done, 4000) : done();
-    if (!fresh) { sc.setFill(1); return done(); }
-    sc.setFill(0, { instant: true });
-    sc.coinsBurst(12);
-    setTimeout(() => { sc.stir(true); sc.setFill(1); }, 1000);
-    setTimeout(() => { sc.stir(false); done(); tg?.HapticFeedback?.notificationOccurred?.('success'); }, 6500);
-  });
-  if (fresh) coinRain(18);
+  clearInterval(O.poll);
+  if (!fresh || motion.matches) return done();
+  const host = $('#portal');
+  setTimeout(() => {
+    if (!host.isConnected) return;
+    done();
+    tg?.HapticFeedback?.notificationOccurred?.('success');
+  }, 6800);
 }
 
 // =====================================================================

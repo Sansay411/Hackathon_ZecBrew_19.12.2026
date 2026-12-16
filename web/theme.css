@@ -1,133 +1,109 @@
-/* ZecBrew Premium: графит, золото Zcash, фиолетовое стекло. Общие токены для кассы и экрана гостя. */
+/* Общая палитра витрины, кассы и самозаказа. */
 :root {
-  --ink: #0b0a10;
-  --ink-2: #13111b;
-  --glass: rgba(255, 255, 255, 0.045);
-  --glass-2: rgba(255, 255, 255, 0.08);
-  --line: rgba(255, 255, 255, 0.09);
-  --line-2: rgba(255, 255, 255, 0.16);
-  --text: #f6f3fb;
-  --muted: #a19bb4;
-  --faint: #6c6680;
-  --gold: #f4b728;
-  --gold-2: #ffd978;
-  --gold-3: #c98a12;
-  --violet: #8b5cf6;
-  --violet-2: #b79bff;
-  --ok: #3ddc84;
-  --danger: #ff5d6c;
-  --warn: #ffb547;
+  --ink: #edf4ff;
+  --ink-2: #fff;
+  --glass: rgb(255 255 255 / 78%);
+  --glass-2: #eff4fd;
+  --line: rgb(40 77 142 / 11%);
+  --line-2: rgb(40 77 142 / 20%);
+  --text: #142349;
+  --muted: #596b8b;
+  --faint: #667794;
+  --gold: #f5b625;
+  --gold-2: #9a5c00;
+  --gold-3: #915100;
+  --blue: #285bff;
+  --violet: #6c46dc;
+  --violet-2: #5a38bd;
+  --ok: #087854;
+  --danger: #c6394a;
+  --warn: #915500;
   --r-sm: 12px;
-  --r: 18px;
-  --r-lg: 28px;
-  --spring: cubic-bezier(0.2, 1.3, 0.35, 1);
-  --out: cubic-bezier(0.16, 1, 0.3, 1);
-  --gold-grad: linear-gradient(135deg, #ffe7a0 0%, #f4b728 45%, #d48c10 100%);
-  --violet-grad: linear-gradient(135deg, #b79bff 0%, #8b5cf6 55%, #5b34d6 100%);
+  --r: 20px;
+  --r-lg: 30px;
+  --spring: cubic-bezier(.2, 1.3, .35, 1);
+  --out: cubic-bezier(.16, 1, .3, 1);
+  --gold-grad: linear-gradient(125deg, #ffdf81, #ffbf2c 66%, #f4a816);
+  --violet-grad: linear-gradient(125deg, #8156ff, #613cdf);
   --safe-b: env(safe-area-inset-bottom, 0px);
-  color-scheme: dark;
+  --font: "Segoe UI Variable Display", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; background: var(--ink); color: var(--text); }
+html, body { margin: 0; color: var(--text); }
+html { background: var(--ink); }
 body {
-  font: 15px/1.4 ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font: 15px/1.4 var(--font);
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
+  min-height: 100dvh;
   overscroll-behavior-y: none;
 }
-button { font: inherit; color: inherit; cursor: pointer; }
+button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 img { display: block; }
+[data-model] { display: inline-block; flex: none; pointer-events: none; }
+[data-model] > img { width: 100%; height: 100%; object-fit: contain; }
+.custom { display: inline-grid; place-items: center; color: var(--muted); }
 .mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace; font-size: 13px; word-break: break-all; }
-.num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.num { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .muted { color: var(--muted); }
-.gold-text { background: var(--gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-
-/* Живой фон: мягкие пятна золота и фиолета. */
-.aurora { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: radial-gradient(120% 80% at 50% -10%, #1d1730 0%, var(--ink) 60%); }
-.aurora i { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(90px); opacity: 0.35; animation: drift 22s ease-in-out infinite alternate; }
-.aurora i:nth-child(1) { background: #6d3df0; left: -20vmax; top: -25vmax; }
-.aurora i:nth-child(2) { background: #f4b728; right: -28vmax; top: 20vmax; opacity: 0.16; animation-duration: 28s; }
-.aurora i:nth-child(3) { background: #3a1f8a; left: 10vmax; bottom: -35vmax; opacity: 0.3; animation-duration: 34s; }
-@keyframes drift { to { transform: translate3d(8vmax, 6vmax, 0) scale(1.15); } }
-
-/* Стеклянная карточка. */
+.gold-text { color: var(--gold-2); }
 .glass {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.025));
-  border: 1px solid var(--line);
+  background: var(--glass);
+  border: 1px solid rgb(255 255 255 / 85%);
   border-radius: var(--r);
-  backdrop-filter: blur(24px) saturate(1.3);
-  -webkit-backdrop-filter: blur(24px) saturate(1.3);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 20px 50px -20px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 10px 35px -16px #4267aa30;
 }
 
-/* Кнопки. */
 .btn-gold, .btn-glass, .btn-violet {
-  border: 0; border-radius: 16px; padding: 15px 20px; font-weight: 650; font-size: 16px; letter-spacing: -0.01em;
+  border: 0; border-radius: 18px; padding: 15px 20px; font-weight: 700; font-size: 16px; letter-spacing: -.01em;
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none;
-  transition: transform 0.25s var(--spring), filter 0.2s, box-shadow 0.3s;
+  transition: transform .25s var(--spring), filter .2s;
 }
-.btn-gold { background: var(--gold-grad); color: #2a1a00; box-shadow: 0 10px 30px -10px rgba(244, 183, 40, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
-.btn-violet { background: var(--violet-grad); color: #fff; box-shadow: 0 10px 30px -10px rgba(139, 92, 246, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
-.btn-glass { background: var(--glass-2); color: var(--text); border: 1px solid var(--line); }
-.btn-gold:active, .btn-glass:active, .btn-violet:active { transform: scale(0.96); }
-.btn-gold:disabled, .btn-violet:disabled { filter: grayscale(0.8) brightness(0.6); }
-.btn-gold.shine { position: relative; overflow: hidden; }
-.btn-gold.shine::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.55) 50%, transparent 70%); transform: translateX(-120%); animation: shine 3.2s ease-in-out infinite; }
-@keyframes shine { 60%, 100% { transform: translateX(120%); } }
+.btn-gold { background: var(--blue); color: white; box-shadow: 0 10px 24px -10px #2057f275; }
+.btn-violet { background: var(--violet-grad); color: white; }
+.btn-glass { background: var(--glass-2); color: var(--text); }
+.btn-gold:active, .btn-glass:active, .btn-violet:active { transform: scale(.97); }
+.btn-gold:disabled, .btn-violet:disabled { opacity: .6; }
 
-/* Статус-пилюля. */
-.pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; font-size: 14px; font-weight: 550; background: var(--glass-2); border: 1px solid var(--line); }
-.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 12px var(--gold); animation: pulse 1.3s ease-in-out infinite; }
-.pill.confirming .dot { background: var(--violet-2); box-shadow: 0 0 12px var(--violet); }
-.pill.paid { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
-.pill.paid .dot { background: var(--ok); box-shadow: 0 0 12px var(--ok); animation: none; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; font-size: 14px; font-weight: 600; background: var(--glass); }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); animation: pulse 1.3s ease-in-out infinite; }
+.pill.confirming .dot { background: var(--violet); }
+.pill.paid { color: var(--ok); background: #dff9ec; }
+.pill.paid .dot { background: var(--ok); animation: none; }
 .pill.warn { color: var(--warn); }
 .pill.warn .dot { background: var(--warn); }
 .pill.off { color: var(--muted); }
-.pill.off .dot { background: var(--faint); box-shadow: none; animation: none; }
-@keyframes pulse { 50% { opacity: 0.35; transform: scale(0.75); } }
+.pill.off .dot { background: var(--faint); animation: none; }
+@keyframes pulse { 50% { opacity: .45; transform: scale(.8); } }
 
-/* Shielded-бейдж. */
-.shield-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 6px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--violet-2); background: rgba(139, 92, 246, 0.12); border: 1px solid rgba(139, 92, 246, 0.3); }
-.shield-badge img, .shield-badge svg { width: 20px; height: 20px; }
-
-.spinner { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--line-2); border-top-color: var(--gold); animation: spin 0.8s linear infinite; }
+.shield-badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  font-size: 13px; font-weight: 600; color: var(--violet-2); background: #eeebff;
+}
+.shield-badge .i3d, .shield-badge svg { width: 22px; height: 22px; flex: none; }
+.spinner { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--line-2); border-top-color: var(--blue); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .splash { display: grid; place-items: center; gap: 22px; padding-top: 30vh; }
-.splash img { width: 88px; height: 88px; animation: float 3s ease-in-out infinite; }
-@keyframes float { 50% { transform: translateY(-8px); } }
-
-/* Появление экранов. */
-.enter { animation: enter 0.55s var(--out) both; }
-.enter-2 { animation: enter 0.55s var(--out) 0.06s both; }
-.enter-3 { animation: enter 0.55s var(--out) 0.12s both; }
-@keyframes enter { from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
-.pop { animation: pop 0.6s var(--spring) both; }
-@keyframes pop { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
-
-/* Дождь монет поверх экрана (CSS, работает и без WebGL). */
-.coin-rain { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
-.coin-rain span {
-  position: absolute; top: -60px; width: var(--s, 34px); height: var(--s, 34px); border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fff3c4, #f4b728 45%, #b97a0f 100%);
-  box-shadow: inset 0 -3px 0 rgba(120, 70, 10, 0.45), 0 6px 14px rgba(0, 0, 0, 0.35);
-  display: grid; place-items: center; color: #6b4206; font-weight: 900; font-size: calc(var(--s, 34px) * 0.5);
-  animation: fall var(--d, 1.6s) cubic-bezier(0.45, 0, 0.75, 1) var(--delay, 0s) forwards;
-}
-@keyframes fall {
-  0% { transform: translate3d(0, 0, 0) rotateY(0) rotate(0); opacity: 1; }
-  80% { opacity: 1; }
-  100% { transform: translate3d(var(--dx, 0), 110vh, 0) rotateY(720deg) rotate(var(--rot, 180deg)); opacity: 0; }
-}
+.splash img { width: 88px; height: 88px; }
+.enter { animation: enter .4s var(--out) both; }
+.enter-2 { animation: enter .4s var(--out) .06s both; }
+.enter-3 { animation: enter .4s var(--out) .12s both; }
+@keyframes enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.pop { animation: pop .5s var(--spring) both; }
+@keyframes pop { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: none; } }
 
 #toast {
-  position: fixed; left: 50%; top: 16px; z-index: 60; transform: translate(-50%, -150%); transition: transform 0.4s var(--spring);
-  background: rgba(30, 26, 42, 0.92); border: 1px solid var(--line); color: var(--text); padding: 11px 18px; border-radius: 14px;
-  font-size: 14px; max-width: 90vw; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top, 0px)); z-index: 60;
+  transform: translate(-50%, -200%); transition: transform .4s var(--spring);
+  background: var(--text); color: white; padding: 12px 18px; border-radius: 15px;
+  font-size: 14px; width: max-content; max-width: 90vw; pointer-events: none;
 }
 #toast.show { transform: translate(-50%, 0); }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
 }
