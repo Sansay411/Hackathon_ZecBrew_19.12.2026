@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { tx } from '../db.js';
 import { HttpError } from '../errors.js';
 import { buildPaymentUri, formatZec, zatFromFiat } from '../zcash/zip321.js';
+import { DevtoolAllocator } from '../zcash/diversified.js';
 import { attributeNote, noteKey } from '../zcash/watcher.js';
 
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -22,11 +23,14 @@ const nowIso = () => new Date().toISOString();
  *          'unmatched' — с платежом, который не удалось привязать ни к одному заказу.
  */
 export class CafeService extends EventEmitter {
-  constructor({ db, rates, config }) {
+  constructor({ db, rates, config, allocator }) {
     super();
     this.db = db;
     this.rates = rates;
     this.config = config;
+    this.provider = config.zcash.provider ?? 'mock';
+    this.network = config.zcash.network ?? 'test';
+    if (this.provider === 'devtool') this.allocator = allocator ?? new DevtoolAllocator(config.zcash);
   }
 
   // ---------- Меню ----------
@@ -120,7 +124,8 @@ export class CafeService extends EventEmitter {
     if (tip < 0 || tip > total / 2) throw new HttpError(400, 'Чаевые: от 0 до 50% чека');
     total += tip;
     if (!['till', 'self'].includes(source)) throw new HttpError(400, 'source: till | self');
-    const address = this.config.zcash.address;
+    // Без нового проверенного receiver нет счёта. Нельзя тихо откатиться к общему адресу.
+    const address = this.allocator ? await this.allocator.next() : this.config.zcash.address;
     if (!address) throw new HttpError(500, 'Не задан ZCASH_ADDRESS');
 
     // Курс фиксируется в счёте на всё время его жизни: клиент платит ровно то, что на QR.
@@ -132,14 +137,18 @@ export class CafeService extends EventEmitter {
     const expires = new Date(created.getTime() + this.config.orderTtlMin * 60_000);
 
     const id = tx(this.db, () => {
+      if (this.allocator && (address === this.config.zcash.address ||
+          this.db.prepare('SELECT 1 FROM orders WHERE address = ?').get(address))) {
+        throw new HttpError(503, 'Кошелёк вернул уже использованный адрес');
+      }
       const { lastInsertRowid } = this.db
         .prepare(
           `INSERT INTO orders (code, barista_id, total_fiat, fiat, rate, rate_market, rate_at, rate_source, amount_zat,
-             address, memo, status, created_at, expires_at, chat_id, tip_fiat, source)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+             address, memo, status, created_at, expires_at, chat_id, tip_fiat, source, payment_provider, payment_network)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(code, baristaId, total, this.config.fiat, rate, market, at, rateSource, amountZat, address, memo,
-          created.toISOString(), expires.toISOString(), chatId, tip, source);
+          created.toISOString(), expires.toISOString(), chatId, tip, source, this.provider, this.network);
       const ins = this.db.prepare(
         'INSERT INTO order_items (order_id, item_id, name, emoji, qty, price_fiat) VALUES (?, ?, ?, ?, ?, ?)',
       );
