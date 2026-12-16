@@ -1,5 +1,6 @@
 import { Bot, InlineKeyboard, InputFile } from 'grammy';
 import QRCode from 'qrcode';
+import { fileURLToPath } from 'node:url';
 import { formatZec } from './zcash/zip321.js';
 import * as screens from './display.js';
 import { simulateDemoOrder } from './services/simulation.js';
@@ -30,7 +31,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     const o = cafe.getOrder(id);
     return o && (cafe.roleOf(userId) !== 'barista' || o.created_at >= startOfDay()) ? o : null;
   };
-  const carts = new Map(); // chatId -> Map(itemId -> qty)
+  const carts = new Map(); // chatId -> { messageId, items, busy }
   const canWebApp = !config.devAuth && config.publicUrl.startsWith('https://');
   const simulated = config.zcash.provider === 'mock';
   const unit = !simulated && config.zcash.network === 'test' ? 'TAZ' : 'ZEC';
@@ -41,16 +42,20 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     ? `${config.publicUrl}/customer?t=${encodeURIComponent(guestToken(cafe))}&mode=order` : null;
   const fiat = config.fiat;
 
-  const cartOf = (chatId) => {
-    if (!carts.has(chatId)) carts.set(chatId, new Map());
-    return carts.get(chatId);
+  const activeCart = async (ctx, next) => {
+    const cart = carts.get(ctx.chat.id);
+    if (!cart || cart.messageId !== ctx.callbackQuery.message?.message_id) {
+      return ctx.answerCallbackQuery({ text: 'Эта корзина закрыта. Используйте /new.' });
+    }
+    if (cart.busy) return ctx.answerCallbackQuery({ text: 'Счёт уже создаётся.' });
+    ctx.cart = cart;
+    return next();
   };
 
   const appKeyboard = () =>
     canWebApp ? new InlineKeyboard().webApp('Открыть кассу', `${config.publicUrl}/`) : undefined;
 
-  function cartView(chatId) {
-    const cart = cartOf(chatId);
+  function cartView(cart) {
     const menu = cafe.listMenu();
     const kb = new InlineKeyboard();
     let total = 0;
@@ -107,54 +112,81 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   // ---------- Заказ в чате ----------
   bot.command('new', roleGuard(['owner', 'barista']), async (ctx) => {
-    carts.set(ctx.chat.id, new Map());
-    const { text, kb } = cartView(ctx.chat.id);
-    await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+    const items = new Map();
+    const { text, kb } = cartView(items);
+    const msg = await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+    carts.set(ctx.chat.id, { messageId: msg.message_id, items, busy: false });
   });
 
-  bot.callbackQuery(/^(add|sub):(\d+)$/, roleGuard(['owner', 'barista']), async (ctx) => {
+  bot.callbackQuery(/^(add|sub):(\d+)$/, roleGuard(['owner', 'barista']), activeCart, async (ctx) => {
     const [, op, idStr] = ctx.match;
     const id = Number(idStr);
-    const cart = cartOf(ctx.chat.id);
+    if (!cafe.listMenu().some(item => item.id === id)) {
+      return ctx.answerCallbackQuery({ text: 'Меню изменилось. Соберите заказ заново: /new.' });
+    }
+    const cart = ctx.cart.items;
     const q = (cart.get(id) || 0) + (op === 'add' ? 1 : -1);
     if (q > 0) cart.set(id, Math.min(q, 99));
     else cart.delete(id);
-    const { text, kb } = cartView(ctx.chat.id);
+    const { text, kb } = cartView(ctx.cart.items);
     await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: kb }).catch(() => {});
     await ctx.answerCallbackQuery();
   });
 
-  bot.callbackQuery('clear', roleGuard(['owner', 'barista']), async (ctx) => {
-    carts.set(ctx.chat.id, new Map());
-    const { text, kb } = cartView(ctx.chat.id);
+  bot.callbackQuery('clear', roleGuard(['owner', 'barista']), activeCart, async (ctx) => {
+    ctx.cart.items.clear();
+    const { text, kb } = cartView(ctx.cart.items);
     await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: kb }).catch(() => {});
     await ctx.answerCallbackQuery();
   });
 
-  bot.callbackQuery('checkout', roleGuard(['owner', 'barista']), async (ctx) => {
-    const cart = cartOf(ctx.chat.id);
-    const items = [...cart].map(([id, qty]) => ({ id, qty }));
+  bot.callbackQuery('checkout', roleGuard(['owner', 'barista']), activeCart, async (ctx) => {
+    const cart = ctx.cart;
+    if (!cart.items.size) return ctx.answerCallbackQuery({ text: 'Добавьте напиток.' });
+    cart.busy = true;
+    const items = [...cart.items].map(([id, qty]) => ({ id, qty }));
+    // A wallet sync may outlive a Telegram callback. Acknowledge now, not after the side effect.
+    await ctx.answerCallbackQuery().catch(() => {});
+    let order;
     try {
-      const order = await cafe.createOrder({ items, baristaId: ctx.from.id, chatId: ctx.chat.id });
-      carts.delete(ctx.chat.id);
-      await ctx.answerCallbackQuery();
-      await ctx.deleteMessage().catch(() => {});
-      await sendInvoice(ctx.chat.id, order);
+      order = await cafe.createOrder({ items, baristaId: ctx.from.id, chatId: ctx.chat.id });
     } catch (e) {
-      await ctx.answerCallbackQuery({ text: safeError(e), show_alert: true });
+      cart.busy = false;
+      return ctx.reply(safeError(e));
+    }
+    if (carts.get(ctx.chat.id) === cart) carts.delete(ctx.chat.id);
+    await ctx.deleteMessage().catch(() => {});
+    if (!canNotify(order)) return;
+    try {
+      await sendInvoice(ctx.chat.id, order);
+    } catch {
+      await ctx.reply(`Счёт ${order.code} создан, но QR не доставлен. Откройте «Заказы» в кассе. Не создавайте второй счёт.`,
+        { reply_markup: appKeyboard() });
     }
   });
 
-  async function sendInvoice(chatId, order) {
-    const png = await QRCode.toBuffer(order.payment_uri, { margin: 2, width: 640 });
+  const payable = order => order.status === 'pending' && order.phase !== 'confirming'
+    && Date.parse(order.expires_at) > Date.now();
+  function invoiceKeyboard(order) {
+    if (!payable(order)) return { inline_keyboard: [] };
     const kb = new InlineKeyboard().text('Отменить', `cancel:${order.id}`);
-    if (config.zcash.provider === 'mock') kb.text('🧪 Демо-оплата', `sim:${order.id}`);
-    const msg = await bot.api.sendPhoto(chatId, new InputFile(png, `${order.code}.png`), {
-      caption: invoiceCaption(order),
-      parse_mode: 'HTML',
-      reply_markup: kb,
-    });
+    if (simulated) kb.text('🧪 Демо-оплата', `sim:${order.id}`);
+    return kb;
+  }
+  async function invoiceImage(order) {
+    // Replace, rather than duplicate, the original QR on a partial payment or confirmation.
+    if (!payable(order)) return new InputFile(fileURLToPath(new URL('../web/assets/logo.png', import.meta.url)));
+    const png = await QRCode.toBuffer(order.payment_uri, { margin: 4, width: 720 });
+    return new InputFile(png, `${order.code}.png`);
+  }
+  async function sendInvoice(chatId, order) {
+    const options = { parse_mode: 'HTML', protect_content: true, reply_markup: invoiceKeyboard(order) };
+    const caption = invoiceCaption(order);
+    const msg = simulated ? await bot.api.sendMessage(chatId, caption, options)
+      : await bot.api.sendPhoto(chatId, await invoiceImage(order), { ...options, caption });
     cafe.setOrderMessage(order.id, chatId, msg.message_id);
+    const latest = cafe.getOrder(order.id);
+    if (latest && (latest.phase !== order.phase || latest.seen_zat !== order.seen_zat)) await refresh(latest);
   }
 
   const HEAD = {
@@ -170,24 +202,26 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   };
 
   function invoiceCaption(order) {
-    const items = order.items.map((i) => `${itemText(i)} × ${i.qty}`).join('\n');
+    const lines = order.items.map((i) => `${itemText(i)} × ${i.qty}`).join('\n');
+    const items = lines.length > 420 ? `Позиций: ${order.items.length}. Подробности в кассе.` : lines;
     const until = new Date(order.expires_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     const open = order.status === 'pending';
     const conf = order.payments?.length ? Math.min(...order.payments.map((p) => p.confirmations)) : 0;
     return [
       `${HEAD[order.phase]} · <code>${order.code}</code>`,
+      mode,
       '',
       items,
       '',
-      `К оплате: <b>${order.amount_zec} ZEC</b> (${money(order.total_fiat, order.fiat)})`,
-      `Курс: 1 ZEC = ${money(order.rate, order.fiat)}${open ? `, зафиксирован до ${until}` : ''}`,
-      order.seen_zat ? `Получено: <b>${order.seen_zec} ZEC</b>` : '',
-      order.phase === 'underpaid' ? `Осталось доплатить: <b>${order.remaining_zec} ZEC</b> (≈ ${money(order.remaining_fiat, order.fiat)})` : '',
+      `Сумма счёта: <b>${order.amount_zec} ${unit}</b> (${money(order.total_fiat, order.fiat)})`,
+      `Курс: 1 ${unit} = ${money(order.rate, order.fiat)}${open ? `, зафиксирован до ${until}` : ''}`,
+      order.seen_zat ? `Получено: <b>${order.seen_zec} ${unit}</b>` : '',
+      order.phase === 'underpaid' ? `Осталось доплатить: <b>${order.remaining_zec} ${unit}</b> (≈ ${money(order.remaining_fiat, order.fiat)})` : '',
       order.phase === 'confirming' ? `Подтверждений: ${conf} из ${order.min_conf}` : '',
-      order.overpaid_zat ? `Переплата: ${order.overpaid_zec} ZEC` : '',
+      order.overpaid_zat ? `Переплата: ${order.overpaid_zec} ${unit}` : '',
       `Memo: <code>${html(order.memo)}</code>`,
-      open && order.phase !== 'confirming' ? `Счёт действует до ${until}` : '',
-      order.status === 'paid' && order.txid ? `tx: <code>${html(order.txid.slice(0, 16))}…</code>` : '',
+      payable(order) ? `Счёт действует до ${until}` : '',
+      order.phase === 'confirming' ? 'Не отправляйте платёж повторно.' : '',
     ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
   }
 
@@ -215,11 +249,24 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   // Обновляем карточку счёта при смене статуса (оплата пришла в том числе из Mini App).
   const canNotify = order => order?.chat_id && ['owner', 'barista'].includes(cafe.roleOf(order.chat_id))
     && (cafe.roleOf(order.chat_id) === 'owner' || order.created_at >= startOfDay());
-  const refresh = async (order) => {
+  const edits = new Map();
+  const refresh = async order => {
     if (!canNotify(order) || !order.message_id) return;
-    await bot.api
-      .editMessageCaption(order.chat_id, order.message_id, { caption: invoiceCaption(order), parse_mode: 'HTML' })
-      .catch(() => log.warn('[bot] Не удалось обновить сообщение счёта'));
+    const task = (edits.get(order.id) || Promise.resolve()).then(async () => {
+      const current = cafe.getOrder(order.id);
+      if (!canNotify(current)) return;
+      const caption = invoiceCaption(current);
+      const opts = { reply_markup: invoiceKeyboard(current) };
+      if (simulated) {
+        await bot.api.editMessageText(current.chat_id, current.message_id, caption, { ...opts, parse_mode: 'HTML' });
+      } else {
+        await bot.api.editMessageMedia(current.chat_id, current.message_id,
+          { type: 'photo', media: await invoiceImage(current), caption, parse_mode: 'HTML' }, opts);
+      }
+    }).catch(() => log.warn('[bot] Не удалось обновить сообщение счёта'));
+    edits.set(order.id, task);
+    await task;
+    if (edits.get(order.id) === task) edits.delete(order.id);
   };
   cafe.on('paid', async (order) => {
     await refresh(order);
@@ -227,7 +274,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
       await bot.api
         .sendMessage(order.chat_id, order.paid_late
           ? `✅ <b>${order.code}</b> оплачен, но уже после истечения счёта. Проверьте, что клиент ещё ждёт заказ.`
-          : `✅ <b>${order.code}</b> оплачен — ${order.seen_zec} ZEC. Можно отдавать заказ!`, {
+          : `✅ <b>${order.code}</b> оплачен — ${order.seen_zec} ${unit}. Можно отдавать заказ!`, {
           parse_mode: 'HTML',
           reply_to_message_id: order.message_id || undefined,
         })
@@ -245,16 +292,11 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     notified.set(order.id, `${order.phase}:${order.seen_zat}`);
     const reply = { parse_mode: 'HTML', reply_to_message_id: order.message_id || undefined };
     if (order.phase === 'underpaid') {
-      // Новый QR на остаток с тем же memo — доплата приклеится к этому же заказу.
-      const png = await QRCode.toBuffer(order.payment_uri, { margin: 2, width: 640 });
-      await bot.api
-        .sendPhoto(order.chat_id, new InputFile(png, `${order.code}-rest.png`), {
-          ...reply,
-          caption: `⚠️ <b>${order.code}</b>: пришло ${order.seen_zec} из ${order.amount_zec} ZEC.\nДоплата: <b>${order.remaining_zec} ZEC</b> — QR на остаток.`,
-        })
-        .catch(() => {});
+      await bot.api.sendMessage(order.chat_id,
+        `⚠️ <b>${order.code}</b>: осталось ${order.remaining_zec} ${unit}. Для доплаты откройте счёт в кассе.`,
+        reply).catch(() => {});
     } else if (['cancelled_paid', 'expired_partial'].includes(order.phase) || order.overpaid_zat) {
-      const what = order.overpaid_zat ? `переплата ${order.overpaid_zec} ZEC` : `получено ${order.seen_zec} ZEC`;
+      const what = order.overpaid_zat ? `переплата ${order.overpaid_zec} ${unit}` : `получено ${order.seen_zec} ${unit}`;
       await bot.api.sendMessage(order.chat_id, `💸 <b>${order.code}</b>: ${what}. Нужен возврат клиенту.`, reply).catch(() => {});
     }
   });
@@ -273,7 +315,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     if (!list.length) return ctx.reply('Заказов пока нет.');
     const icon = { pending: '⏳', paid: '✅', expired: '⌛', cancelled: '✖️' };
     await ctx.reply(
-      list.map((o) => `${icon[o.status]} <code>${o.code}</code> · ${money(o.total_fiat, o.fiat)} · ${o.amount_zec} ZEC`).join('\n'),
+      list.map((o) => `${icon[o.status]} <code>${o.code}</code> · ${money(o.total_fiat, o.fiat)} · ${o.amount_zec} ${unit}`).join('\n'),
       { parse_mode: 'HTML' },
     );
   });
@@ -289,7 +331,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
       [
         `📊 <b>Выручка за ${days === 1 ? 'сегодня' : `${days} дн.`}</b>`,
         `Заказов: <b>${rep.summary.orders}</b>`,
-        `Сумма: <b>${money(rep.summary.fiat, fiat)}</b> = <b>${rep.summary.zec} ZEC</b>`,
+        `Сумма: <b>${money(rep.summary.fiat, fiat)}</b> = <b>${rep.summary.zec} ${unit}</b>`,
         top.length ? `\nТоп позиций:\n${top.join('\n')}` : '',
       ].join('\n'),
       { parse_mode: 'HTML', reply_markup: appKeyboard() },
