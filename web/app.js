@@ -30,12 +30,13 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const isDemo = () => state.role === 'demo' || state.me?.cafe.sandbox || cloudMode;
 const isTrial = () => isDemo() || state.me?.cafe.provider === 'mock';
+const unit = () => !isTrial() && state.me?.cafe.network === 'test' ? 'TAZ' : 'ZEC';
 const orderCode = (o) => cloudMode && /^DEMO-\d+$/.test(o.code)
   ? `№ ${esc(o.code.slice(5))}` : esc(o.code);
 const zecLabel = (v) => esc(v).replace('.', ',');
 const zecAmount = (v) => {
   const [whole, fraction = ''] = String(v).split('.');
-  return `<span class="big num">${esc(whole)}${fraction ? ',' + esc(fraction.slice(0, 3)) : ''}<small>${esc(fraction.slice(3))}</small><span class="unit">ZEC</span></span>`;
+  return `<span class="big num">${esc(whole)}${fraction ? ',' + esc(fraction.slice(0, 3)) : ''}<small>${esc(fraction.slice(3))}</small><span class="unit">${unit()}</span></span>`;
 };
 const plural = (n, one, few, many) => {
   if (n % 100 >= 11 && n % 100 <= 14) return many;
@@ -197,7 +198,6 @@ const TABS = {
   pos: { icon: 'cup', label: 'Касса', roles: ['owner', 'barista', 'demo'] },
   orders: { icon: 'receipt', label: 'Заказы', roles: ['owner', 'barista', 'accountant', 'demo'] },
   report: { icon: 'chart', label: 'Выручка', roles: ['owner', 'accountant'] },
-  key: { icon: 'key', label: 'Ключ', roles: ['accountant'] },
   settings: { icon: 'settings', label: 'Настройки', roles: ['owner'] },
 };
 const tabsForRole = () => Object.keys(TABS).filter((t) => TABS[t].roles.includes(state.role));
@@ -259,7 +259,7 @@ function renderDevbar() {
   if (inTg || !state.me?.cafe.dev) return (bar.hidden = true);
   const cur = localStorage.getItem('zb.dev') || '1002';
   bar.hidden = false;
-  bar.innerHTML = `<span>Роль в демо</span>${DEV_USERS.map((u) => `<button aria-pressed="${u.id === cur}" data-dev="${u.id}" class="${u.id === cur ? 'on' : ''}">${u.label}</button>`).join('')}`;
+  bar.innerHTML = `<span>${isTrial() ? 'Роль в демо' : 'Локальная роль'}</span>${DEV_USERS.map((u) => `<button aria-pressed="${u.id === cur}" data-dev="${u.id}" class="${u.id === cur ? 'on' : ''}">${u.label}</button>`).join('')}`;
 }
 $('#devbar').addEventListener('click', (e) => {
   const b = e.target.closest('[data-dev]');
@@ -284,7 +284,7 @@ function go(tab, { restore = true } = {}) {
   back.hide();
   main.hide();
   renderTabbar();
-  ({ pos: renderPos, orders: renderOrders, report: renderReport, key: renderKey, settings: renderSettings })[tab]();
+  ({ pos: renderPos, orders: renderOrders, report: renderReport, settings: renderSettings })[tab]();
   if (cloudMode && tab === 'orders') setCloudCartButton(showCloudBasket);
 }
 
@@ -352,7 +352,7 @@ function updateRateCell() {
   const { sum } = cartTotal();
   if (!r) { el.innerHTML = '<div class="body hint">Курс загружается…</div>'; return; }
   if (!r.fresh || !r.rate) {
-    el.innerHTML = `<div class="body"><div class="label" style="color:var(--danger)">Курс ZEC недоступен</div>
+    el.innerHTML = `<div class="body"><div class="label" style="color:var(--danger)">Курс ${unit()} недоступен</div>
       <div class="desc">Не удалось получить курс. Попробуйте ещё раз.</div></div>`;
     return;
   }
@@ -363,8 +363,8 @@ function updateRateCell() {
     return;
   }
   const ago = r.ageS == null ? 'сейчас' : r.ageS < 60 ? `${r.ageS} с назад` : `${Math.round(r.ageS / 60)} мин назад`;
-  el.innerHTML = `<div class="body"><div class="label">≈ ${zecLabel(zecStr(zatPreview(sum, r.rate)))} ZEC</div>
-    <div class="desc">1 ZEC = ${money(r.rate)}${r.mode === 'fixed' ? ' · курс фиксирован' : ` · ${ago}`}</div></div>`;
+  el.innerHTML = `<div class="body"><div class="label">≈ ${zecLabel(zecStr(zatPreview(sum, r.rate)))} ${unit()}</div>
+    <div class="desc">1 ${unit()} = ${money(r.rate)}${r.mode === 'fixed' ? ' · курс фиксирован' : ` · ${ago}`}</div></div>`;
 }
 
 const categoryIcons = { 'Кофе': 'cup', 'Не кофе': 'cold', 'Еда': 'cake' };
@@ -897,7 +897,7 @@ function openInvoice(order) {
   back.show(() => go(returnTab));
   renderInvoice();
   // Показать счёт на экране гостя (если он подключён). Ошибку не показываем: экрана может и не быть.
-  if (['owner', 'barista'].includes(state.role) && order.status === 'pending') {
+  if (['owner', 'barista'].includes(state.role) && order.status === 'pending' && order.source !== 'self') {
     api('/display/show', { method: 'POST', body: { order_id: order.id } }).catch(() => {});
   }
   if (order.status === 'pending') {
@@ -954,7 +954,13 @@ function countdownText() {
 }
 function updateCountdown() {
   const el = $('#countdown');
-  if (el && state.order?.status === 'pending') el.textContent = countdownText();
+  if (!el || state.order?.status !== 'pending') return;
+  if (!cloudMode && state.order.phase !== 'confirming' && Date.parse(state.order.expires_at) <= Date.now()) {
+    // Don't leave a stale QR or wallet link on screen during an offline/reconnect window.
+    if (!el.dataset.closed) renderInvoice({ keepScroll: true });
+    return;
+  }
+  el.textContent = countdownText();
 }
 
 function paymentsHtml(o) {
@@ -972,17 +978,17 @@ function paymentsHtml(o) {
   }
   return `<div class="section-title">Поступления</div><div class="section">${o.payments.map((p) => `
     <button class="cell tap" data-copy="${esc(p.txid)}" data-label="txid скопирован">
-      <div class="body"><div class="label">${zecLabel(p.zec)} ZEC <span class="hint">· ${esc(p.pool)}${p.match === 'amount' ? ' · по сумме' : ''}</span></div>
+      <div class="body"><div class="label">${zecLabel(p.zec)} ${unit()} <span class="hint">· ${esc(p.pool)}${p.match === 'address' ? ' · по адресу заказа' : p.match === 'memo' ? ' · по коду заказа' : p.match === 'amount' ? ' · по сумме' : ''}</span></div>
       <div class="desc mono">${esc(short(p.txid, 10, 8))}</div></div>
       <span class="val">${p.confirmations ? `${p.confirmations} подтв.` : 'мемпул'}</span></button>`).join('')}</div>`;
 }
 
 function alertHtml(o) {
   if (isDemo()) {
-    if (o.overpaid_zat) return `<div class="alert">Переплата ${zecLabel(o.overpaid_zec)} ZEC.</div>`;
+    if (o.overpaid_zat) return `<div class="alert">Переплата ${zecLabel(o.overpaid_zec)} ${unit()}.</div>`;
     return '';
   }
-  const refund = (z, f) => `<div class="alert warn">${svg('wallet', 18)} Нужен возврат клиенту: <b>${zecLabel(z)} ZEC</b> (≈ ${money(f)} по курсу счёта). Адрес отправителя в shielded-платеже не виден — спросите его у клиента.</div>`;
+  const refund = (z, f) => `<div class="alert warn">${svg('wallet', 18)} Нужен возврат клиенту: <b>${zecLabel(z)} ${unit()}</b> (≈ ${money(f)} по курсу счёта). Адрес отправителя в shielded-платеже не виден — спросите его у клиента.</div>`;
   const fx = o.fx_diff_fiat != null && Math.abs(o.fx_diff_fiat) >= 1
     ? ` По курсу на момент зачисления это ${money(o.paid_value_fiat)} (${o.fx_diff_fiat > 0 ? '+' : ''}${money(o.fx_diff_fiat)}).` : '';
   if (o.phase === 'paid_late') return `<div class="alert warn">${svg('clock', 18)} Деньги пришли после истечения счёта. Убедитесь, что клиент ещё ждёт заказ.${fx}</div>${o.overpaid_zat ? refund(o.overpaid_zec, o.overpaid_fiat) : ''}`;
@@ -1142,30 +1148,33 @@ function renderInvoice({ keepScroll = false, focusKey = null } = {}) {
 
   const pending = o.status === 'pending';
   const ph = PHASE[o.phase] || PHASE.awaiting;
-  const pill = pending ? countdownText() : ph.text;
-  const payable = pending && o.phase !== 'confirming';
+  const timedOut = pending && o.phase !== 'confirming' && Date.parse(o.expires_at) <= Date.now();
+  const pill = timedOut ? 'Срок истёк · проверяем статус' : pending ? countdownText() : ph.text;
+  const payable = pending && !timedOut && o.phase !== 'confirming';
   const amountHtml = o.phase === 'underpaid'
     ? `${zecAmount(o.remaining_zec)}
        <div class="fiat">К доплате ≈ ${money(o.remaining_fiat)}</div>
-       <div class="fiat small">Получено ${zecLabel(o.seen_zec)} из ${zecLabel(o.amount_zec)} ZEC</div>`
+       <div class="fiat small">Получено ${zecLabel(o.seen_zec)} из ${zecLabel(o.amount_zec)} ${unit()}</div>`
     : `${zecAmount(o.amount_zec)}
        <div class="fiat">${money(o.total_fiat)} · 1 ZEC = ${money(o.rate)}</div>
        <div class="fiat small">курс зафиксирован до ${time(o.expires_at)}</div>`;
-  const hint = !pending ? 'Счёт закрыт. Для оплаты создайте новый заказ.'
+  const hint = timedOut ? 'Не отправляйте платёж. Ожидаем ответ кассы.'
+    : !pending ? 'Счёт закрыт. Для оплаты создайте новый заказ.'
     : o.phase === 'confirming' ? 'Ждём подтверждения. Повторная оплата не нужна.'
     : isTrial() && o.phase === 'underpaid' ? 'Осталось внести вторую часть демоплатежа.'
     : isTrial() ? 'Выберите сценарий оплаты для проверки кассы.'
     : o.phase === 'underpaid' ? 'В QR указаны сумма доплаты и прежний код заказа.'
+    : unit() === 'TAZ' ? 'Только Zcash Testnet. Сканируйте в тестовом кошельке, не отправляйте ZEC.'
     : 'Отсканируйте в кошельке Zcash. Сумма и код заказа подставятся автоматически.';
   const el = view(`
     ${backBtn}
     <div class="invoice">
       <section class="payment">
-      <div class="center"><span class="pill ${ph.pill}"><i class="dot"></i><span id="countdown">${pill}</span></span></div>
+      <div class="center"><span class="pill ${ph.pill}"><i class="dot"></i><span id="countdown" ${timedOut ? 'data-closed="1"' : ''}>${pill}</span></span></div>
       <div class="amount pearl">${amountHtml}</div>
       <div class="bill-code">
-        ${payable && !isDemo() && o.qr
-          ? `<div class="qr-card"><img src="${esc(o.qr)}" alt="${isTrial() ? 'Демонстрационный QR-код' : 'QR-код оплаты'}" /></div>`
+        ${payable && !isTrial() && o.qr
+          ? `<div class="qr-card"><img src="${esc(o.qr)}" alt="QR-код оплаты ZIP-321" /></div>`
           : payable ? ui3d('zec_coin', 'demo-coin') : `<div class="bill-status ${ph.pill}">${ph.ico}</div>`}
         <p>${hint}</p>
       </div>
@@ -1177,7 +1186,7 @@ function renderInvoice({ keepScroll = false, focusKey = null } = {}) {
           <button class="cell action" data-sim="nomemo">${svg('flask', 18)} Без кода заказа (memo)</button>` : ''}
       </div>` : ''}
       ${alertHtml(o)}
-      ${payable && !isDemo() && !isTrial() ? `<div class="actions">
+      ${payable && !isTrial() && /^zcash:/i.test(o.payment_uri) ? `<div class="actions">
         <a class="pill-w" href="${esc(o.payment_uri)}">${svg('wallet', 20)}В кошельке</a>
         <button class="pill-w" data-copy="${esc(o.payment_uri)}" data-label="Ссылка на оплату скопирована">${svg('link', 20)}Ссылка</button>
         <button class="pill-w" data-copy="${esc(o.address)}" data-label="Адрес скопирован">${svg('copy', 20)}Адрес</button>
@@ -1203,7 +1212,7 @@ function renderInvoice({ keepScroll = false, focusKey = null } = {}) {
   $('#mainbtn').removeAttribute('aria-controls');
   if (payable && canAct && isDemo()) {
     main.set(o.phase === 'underpaid' ? 'Внести остаток' : 'Проверить оплату', () => $('[data-sim="full"]', el)?.click());
-  } else if (!payable && canAct) {
+  } else if (!pending && canAct) {
     main.set('Новый заказ', () => go('pos', { restore: false }));
   } else main.hide();
 }
@@ -1254,7 +1263,7 @@ async function handleInvoiceClick(e, el) {
       : await api('/orders/' + o.id + '/cancel', { method: 'POST' }).then(() => api('/orders/' + o.id));
     if (state.order !== o) return;
     state.order = fresh;
-    if (cancel && !isDemo()) api('/display/show', { method: 'POST', body: { order_id: null } }).catch(() => {});
+    if (cancel && !isDemo() && o.source !== 'self') api('/display/show', { method: 'POST', body: { order_id: null } }).catch(() => {});
     if (fresh.status !== 'pending') stopTimers();
     haptic('tap');
     renderInvoice({ keepScroll: true, focusKey });
@@ -1398,7 +1407,7 @@ async function renderOrders(focusFilter = false) {
         <div class="body"><div class="label">${orderCode(o)}${o.source === 'self' ? ' <span class="tag">самозаказ</span>' : ''}${o.tip_fiat ? ` <span class="tag violet">чаевые ${money(o.tip_fiat)}</span>` : ''}</div>
         ${cloudMode ? `<span class="history-status ${(PHASE[o.phase] || PHASE.awaiting).pill}">${(PHASE[o.phase] || PHASE.awaiting).text}</span>
           <div class="desc">${dateTime(o.created_at)}</div>` : `<div class="desc">${dateTime(o.created_at)} · ${(PHASE[o.phase] || PHASE.awaiting).text.toLowerCase()}</div>`}</div>
-        <span class="val"><b>${money(o.total_fiat)}</b>${zecLabel(o.amount_zec)} ZEC</span>
+        <span class="val"><b>${money(o.total_fiat)}</b>${zecLabel(o.amount_zec)} ${unit()}</span>
       </button>`).join('')}</div>` : `<div class="empty history-empty"><div class="e">${svg('receipt', 42)}</div>
         ${cloudMode ? `<b>${state.ordersFilter ? 'Таких заказов нет' : 'Чеков ещё нет'}</b>
           <p>${state.ordersFilter ? 'Попробуй другой фильтр.' : 'Добавь напиток и оформи первый заказ.'}</p>
@@ -1441,9 +1450,9 @@ async function renderReport() {
   const maxDay = Math.max(1, ...rep.byDay.map((d) => d.fiat));
   const el = view(`${head}
     <div class="balance">
-      <div class="cap">${isTrial() ? 'Выручка в демо' : 'Оплачено в ZEC'}</div>
+      <div class="cap">${isTrial() ? 'Выручка в демо' : 'Оплачено в ' + unit()}</div>
       <div class="big">${money(rep.summary.fiat)}</div>
-      <div class="row"><span>${zecLabel(rep.summary.zec)} ZEC</span><span>${rep.summary.orders} ${plural(rep.summary.orders, 'заказ', 'заказа', 'заказов')}</span></div>
+      <div class="row"><span>${zecLabel(rep.summary.zec)} ${unit()}</span><span>${rep.summary.orders} ${plural(rep.summary.orders, 'заказ', 'заказа', 'заказов')}</span></div>
       ${Math.abs(rep.summary.fx_diff) >= 1 ? `<div class="row"><span>Курсовая разница</span><span>${rep.summary.fx_diff > 0 ? '+' : ''}${money(rep.summary.fx_diff)}</span></div>` : ''}
     </div>
     ${state.reportDays > 1 && rep.byDay.length ? `<div class="section-title">По дням</div>
@@ -1461,13 +1470,13 @@ async function renderReport() {
     <div class="section">${rep.attention.map((o) => `
       <button class="cell icon" data-open="${o.id}"><span class="ico">${PHASE[o.phase].ico}</span>
         <div class="body"><div class="label">${esc(o.code)} · ${esc(PHASE[o.phase].text.toLowerCase())}</div>
-        <div class="desc">${o.overpaid_zat ? `переплата ${zecLabel(o.overpaid_zec)} ZEC` : `получено ${zecLabel(o.seen_zec)} из ${zecLabel(o.amount_zec)} ZEC`}</div></div>
+        <div class="desc">${o.overpaid_zat ? `переплата ${zecLabel(o.overpaid_zec)} ${unit()}` : `получено ${zecLabel(o.seen_zec)} из ${zecLabel(o.amount_zec)} ${unit()}`}</div></div>
         <span class="val">${dateTime(o.created_at)}</span></button>`).join('')}</div>` : ''}
     ${rep.unmatched.length ? `<div class="section-title">Без привязки к заказу</div>
     <div class="section">${rep.unmatched.map((p) => `
-      <button class="cell tap" data-copy="${esc(p.txid)}" data-label="txid скопирован"><div class="body"><div class="label">${zecLabel(p.zec)} ZEC</div>
+      <button class="cell tap" data-copy="${esc(p.txid)}" data-label="txid скопирован"><div class="body"><div class="label">${zecLabel(p.zec)} ${unit()}</div>
         <div class="desc">memo: ${esc(p.memo || '—')}</div></div><span class="val">${dateTime(p.seen_at)}</span></button>`).join('')}</div>
-    <p class="section-foot">Пришли без кода заказа и не совпали по сумме. Например, чаевые или ошибка клиента.</p>` : ''}
+    <p class="section-foot">Касса не смогла сопоставить эти поступления с заказами. Проверьте их вручную.</p>` : ''}
     <div class="section-title">Платежи</div>
     <div class="section">${rep.payments.slice(0, 50).map((p) => `
       <button class="cell tap" data-copy="${esc(p.txid)}" data-label="txid скопирован"><div class="body"><div class="label">${esc(p.code)}</div><div class="desc mono">${esc(short(p.txid, 10, 6))}</div></div>
@@ -1503,41 +1512,24 @@ async function renderReport() {
   });
 }
 
-// ================= Ключ просмотра =================
-async function renderKey() {
-  view(`${topbar('Ключ просмотра')}<div class="splash"><div class="spinner"></div></div>`);
-  const { ufvk, qr, error } = await api('/viewing-key').catch((e) => ({ error: e.message }));
-  if (state.tab !== 'key') return;
-  if (error) return view(`${topbar('Ключ просмотра')}<div class="empty">${esc(error)}</div>`);
-  const el = view(`${topbar('Ключ просмотра')}
-    <div class="section-title">Unified Full Viewing Key</div>
-    ${ufvk ? `
-      <div class="qr-card" style="width:min(64vw,240px)"><img src="${qr}" alt="QR ключа просмотра" /></div>
-      <div class="section"><button class="cell tap" data-copy="${esc(ufvk)}" data-label="Ключ скопирован"><div class="body mono">${esc(ufvk)}</div></button></div>
-      <p class="section-foot">Импортируйте ключ в кошелёк в режиме «только просмотр». Вы увидите все поступления кофейни, но потратить средства с ним нельзя.</p>`
-    : `<div class="empty"><div class="e">${svg('key', 42)}</div>Владелец ещё не добавил ключ просмотра</div>`}
-  `);
-  el.addEventListener('click', onCopyClick);
-}
-
 // ================= Настройки (владелец) =================
 async function renderSettings() {
   view(`${topbar('Настройки')}<div class="splash"><div class="spinner"></div></div>`);
   const results = await Promise.all([
-    api('/staff'), api('/menu?all=1'), api('/viewing-key'), api('/zcash/status').catch(() => ({})),
+    api('/staff'), api('/menu?all=1'), api('/zcash/status').catch(() => ({})),
     api('/display').catch(() => ({})),
   ]).catch((error) => {
     if (state.tab === 'settings') view(`${topbar('Настройки')}<div class="empty">${esc(error.message)}</div>`);
   });
   if (!results) return;
-  const [staff, menu, key, zs, disp] = results;
+  const [staff, menu, zs, disp] = results;
   const rt = await api('/rate').catch(() => ({ sources: {}, dropped: [] }));
   if (state.tab !== 'settings') return;
   const roleName = { owner: 'Владелец', barista: 'Бариста', accountant: 'Бухгалтер' };
   const c = state.me.cafe;
   const el = view(`${topbar('Настройки')}
     <nav class="settings-jump" aria-label="Разделы настроек">
-      <a href="#staff">Команда</a><a href="#menu">Меню</a><a href="#rate">Курс</a><a href="#payments">Оплата</a><a href="#screen">Экран гостя</a><a href="#key">Ключ</a>
+      <a href="#staff">Команда</a><a href="#menu">Меню</a><a href="#rate">Курс</a><a href="#payments">Оплата</a><a href="#screen">Экран гостя</a>
     </nav>
     <h2 class="section-title" id="staff">Команда</h2>
     <div class="section">
@@ -1571,7 +1563,7 @@ async function renderSettings() {
       </form>
     </div>
 
-    <h2 class="section-title" id="rate">Курс ZEC</h2>
+    <h2 class="section-title" id="rate">Курс ${unit()}</h2>
     <div class="section">
       <div class="cell"><div class="body">Курс в счетах</div><span class="val"><b>${rt.rate ? money(rt.rate) : '—'}</b></span></div>
       ${rt.mode === 'fixed' ? '<div class="cell"><div class="body">Режим</div><span class="val">Фиксированный (ZEC_RATE)</span></div>' : `
@@ -1591,14 +1583,13 @@ async function renderSettings() {
       <div class="cell"><div class="body">Состояние</div><span class="val">${zs.lastError
         ? `<span style="color:var(--danger)">${svg('alert', 16)} ${esc(zs.lastError.slice(0, 80))}</span>`
         : zs.lastSyncAt ? `${svg('check', 16)} Блок ${zs.tip ?? '—'} · ${time(zs.lastSyncAt)}` : '…'}</span></div>
-      <button class="cell tap" data-copy="${esc(c.address)}" data-label="Адрес скопирован"><div class="body"><div class="label">Адрес</div><div class="desc mono">${esc(short(c.address, 16, 10))}</div></div></button>
     </div>
-    <p class="section-foot">Адрес и узел настраиваются на сервере. Ключ для расходования средств не нужен.</p>
+    <p class="section-foot">Для оплаты используйте QR конкретного заказа. Ключи настраиваются только на сервере.</p>
 
     <h2 class="section-title" id="screen">Экран гостя и самозаказ</h2>
     <div class="section guest-links">
       ${disp.order_qr ? `<div class="cell guest-qr"><img src="${disp.order_qr}" alt="QR самозаказа" />
-        <div class="body"><div class="label">QR на столик</div><div class="desc" style="white-space:normal">Гость сканирует камерой, выбирает напиток в 3D и сам платит ZEC. Заказ появится во вкладке «Заказы».</div></div></div>` : ''}
+        <div class="body"><div class="label">QR на столик</div><div class="desc" style="white-space:normal">Гость сканирует камерой, выбирает напиток и получает счёт в ${unit()}. Заказ появится во вкладке «Заказы».</div></div></div>` : ''}
       <button class="cell action" data-guest>${svg('monitor', 18)} Открыть экран у кассы</button>
       <button class="cell tap" data-copy="${esc(disp.display_url)}" data-label="Ссылка экрана скопирована"><div class="body"><div class="label">Ссылка экрана у кассы</div><div class="desc mono">${esc(short(disp.display_url, 30, 6))}</div></div></button>
       <button class="cell tap" data-copy="${esc(disp.order_url)}" data-label="Ссылка самозаказа скопирована"><div class="body"><div class="label">Ссылка самозаказа</div><div class="desc mono">${esc(short(disp.order_url, 30, 6))}</div></div></button>
@@ -1606,9 +1597,6 @@ async function renderSettings() {
     </div>
     <p class="section-foot">Экран гостя открывается без входа в Telegram по секретной ссылке. Он видит только текущий счёт: позиции, сумму и QR.</p>
 
-    <h2 class="section-title" id="key">Ключ просмотра для бухгалтера</h2>
-    <div class="section"><div class="cell"><textarea id="ufvk" aria-label="Ключ просмотра для бухгалтера" placeholder="uview1… или uviewtest1…">${esc(key.ufvk || '')}</textarea></div>
-      <button class="cell action" data-savekey>Сохранить ключ</button></div>
   `);
 
   el.addEventListener('click', async (e) => {
@@ -1621,13 +1609,6 @@ async function renderSettings() {
     if (e.target.closest('[data-rotate]') && (await confirmDialog('Сменить ссылки экрана гостя? Старые QR на столиках перестанут работать.'))) {
       await api('/display/rotate', { method: 'POST' }).catch((err) => toast(err.message));
       return renderSettings();
-    }
-    if (e.target.closest('[data-savekey]')) {
-      try {
-        await api('/viewing-key', { method: 'PUT', body: { ufvk: $('#ufvk').value } });
-        haptic('success');
-        toast('Ключ сохранён');
-      } catch (err) { haptic('error'); toast(err.message); }
     }
   });
   el.addEventListener('change', async (e) => {
@@ -1653,7 +1634,10 @@ async function renderSettings() {
   const submit = (id, path) => $(id).addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api(path, { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+      const body = Object.fromEntries(new FormData(e.target));
+      if (path === '/staff') body.tg_id = Number(body.tg_id);
+      if (path === '/menu') body.price_fiat = Number(body.price_fiat);
+      await api(path, { method: 'POST', body });
       state.menu = await api('/menu');
       haptic('success');
       renderSettings();
@@ -1685,7 +1669,7 @@ async function boot() {
   if (!state.role) {
     renderTabbar();
     return view(`<div class="empty"><img src="/assets/logo.png" alt="" style="width:88px;margin:0 auto 16px" />
-      <b>Вы пока не в команде</b><br/>Ваш Telegram ID: <span class="mono">${state.me.user.id}</span><br/>Передайте его владельцу кофейни.</div>`);
+      <b>Для заказа отправьте /start в чате с ботом.</b><br/>Для доступа к кассе передайте владельцу свой Telegram ID: <span class="mono">${state.me.user.id}</span>.</div>`);
   }
   try { state.menu = await api('/menu'); }
   catch (err) {
