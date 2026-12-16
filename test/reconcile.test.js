@@ -63,3 +63,72 @@ test('миграция старой схемы сохраняет платежи
     } finally { db.close(); }
   }
 });
+
+function output(o, overrides = {}) {
+  return { txid: 'af'.repeat(32), pool: 'orchard', index: 0, zat: o.amount_zat, memo: '',
+    address: o.address, height: 101, confirmations: 1, ...overrides };
+}
+
+test('UFVK: адрес отличает два одинаковых чека без memo, одна транзакция с двумя выходами', async (t) => {
+  const { cafe, reader, watcher } = shop(t);
+  const a = await cafe.createOrder(invoice);
+  const b = await cafe.createOrder(invoice);
+  const snapshot = [output(b)];
+  reader.received = async () => snapshot;
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).status, 'pending');
+  assert.equal(cafe.getOrder(b.id).status, 'paid');
+  assert.equal(cafe.getOrder(b.id).payments[0].match, 'address');
+  snapshot.push(output(a, { index: 1 }));
+  await watcher.tick();
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).status, 'paid');
+  assert.equal(cafe.listPayments().length, 2);
+  assert.equal(cafe.report(period).summary.orders, 2);
+});
+
+test('UFVK: код или сумма не заменяют адрес; конфликт memo и получателя не зачисляется', async (t) => {
+  const { cafe, reader, watcher } = shop(t);
+  const a = await cafe.createOrder(invoice);
+  const b = await cafe.createOrder(invoice);
+  reader.received = async () => [
+    output(a, { index: 0, address: undefined, memo: a.memo }),
+    output(a, { index: 1, address: 'utest1other' }),
+    output(a, { index: 2, memo: b.memo }),
+    output(a, { index: 3, pool: 'sapling', memo: a.memo }),
+  ];
+  await watcher.tick();
+  assert.equal(cafe.listPayments({ unmatchedOnly: true }).length, 4);
+  assert.equal(cafe.getOrder(a.id).seen_zat, 0);
+  assert.equal(cafe.getOrder(b.id).seen_zat, 0);
+  assert.throws(() => cafe.ingestPayments([output(a)], { provider: 'mock' }), /Провайдер/);
+  assert.throws(() => cafe.ingestPayments([output(a, { height: null })], { provider: 'devtool' }), /нота/);
+  assert.equal(cafe.report(period).summary.orders, 0);
+});
+
+test('UFVK: частичная оплата, порог подтверждений, откат блока и повторное включение', async (t) => {
+  const { cafe, reader, watcher } = shop(t, { minConf: 2 });
+  const a = await cafe.createOrder(invoice);
+  const first = output(a, { zat: 100, confirmations: 3 });
+  const second = output(a, { index: 1, zat: a.amount_zat - 100, memo: a.memo });
+  let notes = [first];
+  reader.received = async () => notes;
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).phase, 'underpaid');
+  assert.ok(cafe.getOrder(a.id).payment_uri.startsWith('zcash:' + a.address + '?'));
+  notes.push(second);
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).phase, 'confirming');
+  second.confirmations = 2;
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).status, 'paid');
+  notes = [first];
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).phase, 'underpaid');
+  assert.equal(cafe.getOrder(a.id).txid, null);
+  assert.equal(cafe.report(period).summary.zat, 0);
+  notes.push(second);
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).received_zat, a.amount_zat);
+  assert.equal(cafe.getOrder(a.id).payments.length, 2);
+});

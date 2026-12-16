@@ -5,7 +5,7 @@ import path from 'node:path';
 const PAYMENTS = `
 CREATE TABLE IF NOT EXISTS payments (
   id INTEGER PRIMARY KEY,
-  note_key TEXT NOT NULL UNIQUE,
+  note_key TEXT NOT NULL,
   txid TEXT NOT NULL,
   pool TEXT NOT NULL DEFAULT '',
   output_index INTEGER NOT NULL DEFAULT 0,
@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS payments (
   seen_at TEXT NOT NULL,
   provider TEXT NOT NULL DEFAULT 'legacy',
   network TEXT NOT NULL DEFAULT '',
-  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  UNIQUE (note_key, provider, network)
 );
 CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);
 `;
