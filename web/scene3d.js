@@ -192,11 +192,8 @@ function prepare(slot, box, time, dt, reduce) {
   return { root: view.root, camera, moving };
 }
 
-// Telegram scrolls its menu asynchronously in the compositor. A shared
-// fixed canvas reading DOM positions per frame cannot follow that scroll
-// exactly, so every cloud art slot keeps its in-flow WebP for its lifetime.
-// The cloud build doesn't load this module; this guard also protects an
-// older HTML shell that still references it. Local showcase remains live.
+// Telegram Cloud uses only its in-flow WebP packshots. The cloud bundle
+// omits this module; keep the guard for clients with an older HTML shell.
 if (!/^app\d+\.tgcloud\.ai$/.test(location.hostname)) {
   try { startGallery(prepare); }
   catch (error) { console.warn('3D недоступно. Используем изображения меню.', error); }

@@ -102,7 +102,7 @@ body.on-pos.has-cart { --dock: 0px; }
   body.on-pos.has-cart .main-button { width: calc(100% - 2 * var(--edge) - 86px); }
 }
 
-/* Menu. The model canvas draws at z=8, so quantities are above it. */
+/* Menu. Quantities remain above the artwork. */
 .pos, .pos-main, .pos-cart { min-width: 0; }
 .menu-head, .chips, .chips button, .search { display: flex; align-items: center; }
 .menu-head { gap: clamp(16px, 2vw, 34px); margin-bottom: 22px; }
