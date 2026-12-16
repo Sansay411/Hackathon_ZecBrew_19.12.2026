@@ -1,0 +1,404 @@
+import { EventEmitter } from 'node:events';
+import crypto from 'node:crypto';
+import { tx } from '../db.js';
+import { HttpError } from '../errors.js';
+import { buildPaymentUri, formatZec, zatFromFiat } from '../zcash/zip321.js';
+import { attributeNote, noteKey } from '../zcash/watcher.js';
+
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export const ROLES = ['owner', 'barista', 'accountant'];
+
+export function genCode() {
+  let s = '';
+  for (const b of crypto.randomBytes(6)) s += ALPHABET[b % ALPHABET.length];
+  return `ZB-${s}`;
+}
+
+const nowIso = () => new Date().toISOString();
+
+/**
+ * Бизнес-логика кассы: меню, заказы, сотрудники, отчёты.
+ * События: 'paid', 'payment' (частичная оплата / подтверждения / доплата сверху), 'expired', 'cancelled' — с заказом;
+ *          'unmatched' — с платежом, который не удалось привязать ни к одному заказу.
+ */
+export class CafeService extends EventEmitter {
+  constructor({ db, rates, config }) {
+    super();
+    this.db = db;
+    this.rates = rates;
+    this.config = config;
+  }
+
+  // ---------- Меню ----------
+  listMenu({ all = false } = {}) {
+    const where = all ? '' : 'WHERE active = 1';
+    return this.db.prepare(`SELECT * FROM menu_items ${where} ORDER BY sort, id`).all();
+  }
+
+  addMenuItem({ name, emoji = '☕', category = 'Кофе', price_fiat }) {
+    if (!name || !(Number(price_fiat) > 0)) throw new HttpError(400, 'Нужны название и цена');
+    const { lastInsertRowid } = this.db
+      .prepare('INSERT INTO menu_items (name, emoji, category, price_fiat, sort) VALUES (?, ?, ?, ?, 999)')
+      .run(String(name), String(emoji), String(category), Number(price_fiat));
+    return this.db.prepare('SELECT * FROM menu_items WHERE id = ?').get(lastInsertRowid);
+  }
+
+  updateMenuItem(id, patch) {
+    const cur = this.db.prepare('SELECT * FROM menu_items WHERE id = ?').get(Number(id));
+    if (!cur) throw new HttpError(404, 'Позиция не найдена');
+    const next = { ...cur, ...pick(patch, ['name', 'emoji', 'category', 'price_fiat', 'active']) };
+    if (!(Number(next.price_fiat) > 0)) throw new HttpError(400, 'Цена должна быть больше нуля');
+    this.db
+      .prepare('UPDATE menu_items SET name=?, emoji=?, category=?, price_fiat=?, active=? WHERE id=?')
+      .run(String(next.name), String(next.emoji), String(next.category), Number(next.price_fiat), next.active ? 1 : 0, cur.id);
+    return this.db.prepare('SELECT * FROM menu_items WHERE id = ?').get(cur.id);
+  }
+
+  // ---------- Сотрудники и роли ----------
+  roleOf(tgId) {
+    if (tgId == null) return null;
+    if (this.config.ownerIds.includes(Number(tgId))) return 'owner';
+    return this.db.prepare('SELECT role FROM staff WHERE tg_id = ?').get(Number(tgId))?.role ?? null;
+  }
+
+  listStaff() {
+    const rows = this.db.prepare('SELECT * FROM staff ORDER BY role, name').all();
+    const envOwners = this.config.ownerIds
+      .filter((id) => !rows.some((r) => r.tg_id === id))
+      .map((id) => ({ tg_id: id, name: 'Владелец (из .env)', role: 'owner', fixed: true }));
+    return [...envOwners, ...rows];
+  }
+
+  upsertStaff({ tg_id, name = '', role }) {
+    if (!ROLES.includes(role)) throw new HttpError(400, `Роль: ${ROLES.join(', ')}`);
+    const id = Number(tg_id);
+    if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'Неверный Telegram ID');
+    this.db
+      .prepare(
+        `INSERT INTO staff (tg_id, name, role, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(tg_id) DO UPDATE SET name = excluded.name, role = excluded.role`,
+      )
+      .run(id, String(name), role, nowIso());
+    return { tg_id: id, name, role };
+  }
+
+  removeStaff(tgId) {
+    this.db.prepare('DELETE FROM staff WHERE tg_id = ?').run(Number(tgId));
+  }
+
+  // ---------- Настройки ----------
+  getSetting(key) {
+    return this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
+  }
+
+  setSetting(key, value) {
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, value);
+  }
+
+  viewingKey() {
+    return this.getSetting('ufvk') || this.config.zcash.ufvk || null;
+  }
+
+  // ---------- Заказы ----------
+  async createOrder({ items, baristaId = null, chatId = null }) {
+    if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'Пустой заказ');
+    const menu = new Map(this.listMenu().map((m) => [m.id, m]));
+    const lines = [];
+    let total = 0;
+    for (const { id, qty } of items) {
+      const m = menu.get(Number(id));
+      const q = Math.floor(Number(qty));
+      if (!m) throw new HttpError(400, `Нет позиции #${id}`);
+      if (!(q > 0 && q <= 99)) throw new HttpError(400, 'Количество 1–99');
+      total += m.price_fiat * q;
+      lines.push({ ...m, qty: q });
+    }
+    const address = this.config.zcash.address;
+    if (!address) throw new HttpError(500, 'Не задан ZCASH_ADDRESS');
+
+    // Курс фиксируется в счёте на всё время его жизни: клиент платит ровно то, что на QR.
+    const { rate, market = rate, source, at = null } = await this.rates.get();
+    const amountZat = zatFromFiat(total, rate);
+    const code = genCode();
+    const memo = `${this.config.cafeName} ${code}`;
+    const created = new Date();
+    const expires = new Date(created.getTime() + this.config.orderTtlMin * 60_000);
+
+    const id = tx(this.db, () => {
+      const { lastInsertRowid } = this.db
+        .prepare(
+          `INSERT INTO orders (code, barista_id, total_fiat, fiat, rate, rate_market, rate_at, rate_source, amount_zat,
+             address, memo, status, created_at, expires_at, chat_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+        )
+        .run(code, baristaId, total, this.config.fiat, rate, market, at, source, amountZat, address, memo,
+          created.toISOString(), expires.toISOString(), chatId);
+      const ins = this.db.prepare(
+        'INSERT INTO order_items (order_id, item_id, name, emoji, qty, price_fiat) VALUES (?, ?, ?, ?, ?, ?)',
+      );
+      for (const l of lines) ins.run(lastInsertRowid, l.id, l.name, l.emoji, l.qty, l.price_fiat);
+      return Number(lastInsertRowid);
+    });
+    return this.getOrder(id);
+  }
+
+  getOrder(id) {
+    const o = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(id));
+    if (!o) return null;
+    o.items = this.db.prepare('SELECT item_id, name, emoji, qty, price_fiat FROM order_items WHERE order_id = ?').all(o.id);
+    o.payments = this.db
+      .prepare('SELECT txid, pool, zat, memo, match, confirmations, height, seen_at FROM payments WHERE order_id = ? ORDER BY id')
+      .all(o.id)
+      .map((p) => ({ ...p, zec: formatZec(p.zat) }));
+    return decorate(o, this.config);
+  }
+
+  getOrderByCode(code) {
+    const row = this.db.prepare('SELECT id FROM orders WHERE code = ?').get(String(code));
+    return row ? this.getOrder(row.id) : null;
+  }
+
+  listOrders({ status, baristaId, since, limit = 50 } = {}) {
+    const where = [];
+    const args = [];
+    if (status) { where.push('status = ?'); args.push(status); }
+    if (baristaId != null) { where.push('barista_id = ?'); args.push(Number(baristaId)); }
+    if (since) { where.push('created_at >= ?'); args.push(since); }
+    const sql = `SELECT * FROM orders ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+                 ORDER BY id DESC LIMIT ?`;
+    return this.db.prepare(sql).all(...args, Math.min(Number(limit) || 50, 500)).map((o) => decorate(o, this.config));
+  }
+
+  /**
+   * Принимает актуальный список полученных нот от провайдера.
+   * Новая нота записывается в payments и привязывается к заказу (memo → сумма), у известных
+   * обновляются подтверждения. Затем пересчитываются затронутые заказы.
+   * Возвращает заказы, у которых изменилось состояние.
+   */
+  ingestPayments(notes, { minConf = 1 } = {}) {
+    const since = new Date(Date.now() - 7 * 24 * 3600_000).toISOString();
+    const touched = new Set();
+    const unmatched = [];
+    tx(this.db, () => {
+      const recent = this.db.prepare('SELECT * FROM orders WHERE created_at >= ? ORDER BY id DESC').all(since);
+      const find = this.db.prepare('SELECT id, order_id, confirmations, height FROM payments WHERE note_key = ?');
+      const ins = this.db.prepare(
+        `INSERT INTO payments (note_key, txid, pool, output_index, zat, memo, order_id, match, confirmations, height, seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const upd = this.db.prepare('UPDATE payments SET confirmations = ?, height = ? WHERE id = ?');
+      for (const n of notes) {
+        if (!(n.zat > 0)) continue;
+        const key = noteKey(n);
+        const conf = Math.max(0, Number(n.confirmations) || 0);
+        const height = n.height ?? null;
+        const row = find.get(key);
+        if (row) {
+          if (row.confirmations !== conf || row.height !== height) {
+            upd.run(conf, height, row.id);
+            if (row.order_id) touched.add(row.order_id);
+          }
+          continue;
+        }
+        const { order, match } = attributeNote(n, recent);
+        ins.run(key, n.txid, n.pool ?? '', n.index ?? 0, n.zat, n.memo || '', order?.id ?? null, match, conf, height, nowIso());
+        if (order) {
+          touched.add(order.id);
+          order.seen_zat = (order.seen_zat || 0) + n.zat; // чтобы вторая нота без memo не «угадала» тот же заказ
+        } else unmatched.push({ ...n, zec: formatZec(n.zat) });
+      }
+    });
+    const changed = [];
+    for (const id of touched) {
+      const o = this.recompute(id, minConf);
+      if (o) changed.push(o);
+    }
+    for (const p of unmatched) this.emit('unmatched', p);
+    return changed;
+  }
+
+  /** Пересчитывает состояние заказа по его платежам. Возвращает заказ, если что-то поменялось. */
+  recompute(id, minConf = 1) {
+    const before = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(id));
+    if (!before) return null;
+    const { seen, confirmed, first } = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(zat),0) AS seen,
+                COALESCE(SUM(CASE WHEN confirmations >= ? THEN zat ELSE 0 END),0) AS confirmed,
+                (SELECT txid FROM payments WHERE order_id = ? ORDER BY id LIMIT 1) AS first
+         FROM payments WHERE order_id = ?`,
+      )
+      .get(minConf, before.id, before.id);
+
+    let event = null;
+    const tol = this.config.zcash.toleranceZat || 0;
+    if (['pending', 'expired'].includes(before.status) && confirmed + tol >= before.amount_zat) {
+      this.db
+        .prepare(
+          `UPDATE orders SET status = 'paid', txid = ?, received_zat = ?, seen_zat = ?, paid_at = ?, paid_late = ?, paid_rate = ?
+           WHERE id = ? AND status IN ('pending','expired')`,
+        )
+        .run(this.txidFor(before.id, first), confirmed, seen, nowIso(), before.status === 'expired' ? 1 : 0,
+          this.rates.peek?.() ?? null, before.id);
+      event = 'paid';
+    } else {
+      const received = before.status === 'paid' ? confirmed : before.received_zat;
+      if (seen === before.seen_zat && received === before.received_zat) return null;
+      this.db.prepare('UPDATE orders SET seen_zat = ?, received_zat = ? WHERE id = ?').run(seen, received, before.id);
+      event = 'payment';
+    }
+    const order = this.getOrder(before.id);
+    this.emit(event, order);
+    return order;
+  }
+
+  /** txid в orders уникален; если одна транзакция оплатила два заказа, второй хранит его с суффиксом. */
+  txidFor(orderId, txid) {
+    const clash = this.db.prepare('SELECT id FROM orders WHERE txid = ? AND id != ?').get(txid, orderId);
+    return clash ? `${txid}#${orderId}` : txid;
+  }
+
+  listPayments({ since, unmatchedOnly = false, limit = 200 } = {}) {
+    const where = [];
+    const args = [];
+    if (since) { where.push('p.seen_at >= ?'); args.push(since); }
+    if (unmatchedOnly) where.push('p.order_id IS NULL');
+    return this.db
+      .prepare(
+        `SELECT p.*, o.code, o.status AS order_status FROM payments p LEFT JOIN orders o ON o.id = p.order_id
+         ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY p.id DESC LIMIT ?`,
+      )
+      .all(...args, Math.min(Number(limit) || 200, 1000))
+      .map((p) => ({ ...p, zec: formatZec(p.zat) }));
+  }
+
+  cancelOrder(id) {
+    const { changes } = this.db
+      .prepare(`UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending' AND seen_zat + ? < amount_zat`)
+      .run(Number(id), this.config.zcash.toleranceZat || 0);
+    if (!changes) throw new HttpError(409, 'Заказ уже оплачен или оплата в пути');
+    const order = this.getOrder(id);
+    this.emit('cancelled', order);
+    return order;
+  }
+
+  expire() {
+    const now = nowIso();
+    // Если вся сумма уже пришла и ждёт подтверждений — счёт не истекает.
+    const rows = this.db
+      .prepare(`SELECT id FROM orders WHERE status = 'pending' AND expires_at < ? AND seen_zat + ? < amount_zat`)
+      .all(now, this.config.zcash.toleranceZat || 0);
+    for (const { id } of rows) {
+      this.db.prepare(`UPDATE orders SET status = 'expired' WHERE id = ? AND status = 'pending'`).run(id);
+      this.emit('expired', this.getOrder(id));
+    }
+    return rows.length;
+  }
+
+  setOrderMessage(id, chatId, messageId) {
+    this.db.prepare('UPDATE orders SET chat_id = ?, message_id = ? WHERE id = ?').run(chatId, messageId, Number(id));
+  }
+
+  // ---------- Отчёты ----------
+  report({ from, to = nowIso() }) {
+    const args = [from, to];
+    const base = `FROM orders WHERE status = 'paid' AND paid_at >= ? AND paid_at <= ?`;
+    const summary = this.db
+      .prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(total_fiat),0) AS fiat, COALESCE(SUM(received_zat),0) AS zat ${base}`)
+      .get(...args);
+    const byItem = this.db
+      .prepare(
+        `SELECT oi.name, oi.emoji, SUM(oi.qty) AS qty, SUM(oi.qty * oi.price_fiat) AS fiat
+         FROM order_items oi JOIN orders o ON o.id = oi.order_id
+         WHERE o.status = 'paid' AND o.paid_at >= ? AND o.paid_at <= ?
+         GROUP BY oi.name, oi.emoji ORDER BY fiat DESC`,
+      )
+      .all(...args);
+    const byDay = this.db
+      .prepare(`SELECT substr(paid_at, 1, 10) AS day, COUNT(*) AS orders, SUM(total_fiat) AS fiat, SUM(received_zat) AS zat
+                ${base} GROUP BY day ORDER BY day`)
+      .all(...args);
+    const payments = this.db
+      .prepare(`SELECT * ${base} ORDER BY paid_at DESC`)
+      .all(...args)
+      .map((o) => decorate(o, this.config));
+    // Требуют внимания бухгалтера: деньги пришли, но не туда или не столько.
+    const attention = this.db
+      .prepare(
+        `SELECT * FROM orders WHERE created_at >= ? AND created_at <= ? AND (
+           (status IN ('expired','cancelled') AND seen_zat > 0) OR
+           (status = 'paid' AND (paid_late = 1 OR received_zat > amount_zat)) OR
+           (status = 'pending' AND seen_zat > 0 AND seen_zat < amount_zat))
+         ORDER BY id DESC`,
+      )
+      .all(...args)
+      .map((o) => decorate(o, this.config));
+    const unmatched = this.listPayments({ since: from, unmatchedOnly: true });
+    // Сумма курсовых разниц: ZEC по курсу на момент зачисления минус сумма чеков.
+    const fxDiff = payments.reduce((acc, p) => acc + (p.fx_diff_fiat ?? 0), 0);
+    return {
+      from, to, fiat: this.config.fiat,
+      summary: { ...summary, zec: formatZec(summary.zat), fx_diff: Math.round(fxDiff * 100) / 100 },
+      byItem, byDay, payments, attention, unmatched,
+    };
+  }
+}
+
+/**
+ * Фаза заказа для интерфейса и бота:
+ *   awaiting · underpaid · confirming · paid · paid_late · expired · expired_partial · cancelled · cancelled_paid
+ * Плюс сколько осталось доплатить и ссылка ZIP-321 на остаток (тот же memo — доплата приклеится к заказу).
+ */
+export function phaseOf(o, tol = 0) {
+  const seen = o.seen_zat || 0;
+  if (o.status === 'paid') return o.paid_late ? 'paid_late' : 'paid';
+  if (o.status === 'expired') return seen > 0 ? 'expired_partial' : 'expired';
+  if (o.status === 'cancelled') return seen > 0 ? 'cancelled_paid' : 'cancelled';
+  if (seen + (tol || 0) >= o.amount_zat) return 'confirming';
+  return seen > 0 ? 'underpaid' : 'awaiting';
+}
+
+/** Фиатный эквивалент суммы в zat по курсу счёта. */
+export const fiatOf = (zat, rate) => Math.round((zat / 1e8) * rate * 100) / 100;
+
+function decorate(o, config) {
+  const tol = config.zcash.toleranceZat || 0;
+  const seen = o.seen_zat || 0;
+  const phase = phaseOf(o, tol);
+  // Остаток и переплата — в ZEC относительно суммы счёта; фиат показываем по зафиксированному курсу.
+  const remaining = phase === 'confirming' ? 0 : Math.max(0, o.amount_zat - seen);
+  const over = Math.max(0, (o.status === 'paid' ? o.received_zat || 0 : seen) - o.amount_zat);
+  // Курсовая разница: сколько стоили полученные ZEC по курсу на момент зачисления против суммы чека.
+  const paidValue = o.status === 'paid' && o.paid_rate ? fiatOf(o.received_zat || 0, o.paid_rate) : null;
+  return {
+    ...o,
+    phase,
+    amount_zec: formatZec(o.amount_zat),
+    amount_fiat: fiatOf(o.amount_zat, o.rate), // ZEC округлён вверх, поэтому ≥ total_fiat на копейки
+    seen_zec: formatZec(seen),
+    seen_fiat: fiatOf(seen, o.rate),
+    remaining_zat: remaining,
+    remaining_zec: formatZec(remaining),
+    remaining_fiat: fiatOf(remaining, o.rate),
+    overpaid_zat: over,
+    overpaid_zec: formatZec(over),
+    overpaid_fiat: fiatOf(over, o.rate),
+    paid_value_fiat: paidValue,
+    fx_diff_fiat: paidValue == null ? null : Math.round((paidValue - o.total_fiat) * 100) / 100,
+    min_conf: config.zcash.minConf,
+    payment_uri: buildPaymentUri({
+      address: o.address,
+      amountZat: remaining || o.amount_zat,
+      memo: o.memo,
+      label: config.cafeName,
+    }),
+  };
+}
+
+function pick(obj, keys) {
+  const out = {};
+  for (const k of keys) if (obj?.[k] !== undefined) out[k] = obj[k];
+  return out;
+}

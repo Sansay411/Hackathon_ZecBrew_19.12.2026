@@ -1,0 +1,313 @@
+import { Bot, InlineKeyboard, InputFile } from 'grammy';
+import QRCode from 'qrcode';
+import { formatZec } from './zcash/zip321.js';
+
+const ROLE_NAME = { owner: 'владелец', barista: 'бариста', accountant: 'бухгалтер' };
+
+export function money(v, fiat) {
+  const sym = { kzt: '₸', usd: '$', rub: '₽', eur: '€' }[fiat] || fiat.toUpperCase();
+  return `${Math.round(v).toLocaleString('ru-RU')} ${sym}`;
+}
+
+/**
+ * Нативный режим кассы прямо в чате: инлайн-клавиатура с меню, корзина, QR-счёт.
+ * Плюс кнопка, открывающая Mini App (полноценный интерфейс).
+ */
+export function createBot({ cafe, config, watcher, log = console }) {
+  const bot = new Bot(config.botToken);
+  const carts = new Map(); // chatId -> Map(itemId -> qty)
+  const canWebApp = config.publicUrl.startsWith('https://');
+  const fiat = config.fiat;
+
+  const cartOf = (chatId) => {
+    if (!carts.has(chatId)) carts.set(chatId, new Map());
+    return carts.get(chatId);
+  };
+
+  const appKeyboard = () =>
+    canWebApp ? new InlineKeyboard().webApp('Открыть кассу', `${config.publicUrl}/`) : undefined;
+
+  function cartView(chatId) {
+    const cart = cartOf(chatId);
+    const menu = cafe.listMenu();
+    const kb = new InlineKeyboard();
+    let total = 0;
+    for (const m of menu) {
+      const q = cart.get(m.id) || 0;
+      total += q * m.price_fiat;
+      kb.text(`${m.emoji} ${m.name} · ${money(m.price_fiat, fiat)}${q ? `  ×${q}` : ''}`, `add:${m.id}`);
+      if (q) kb.text('−', `sub:${m.id}`);
+      kb.row();
+    }
+    if (total > 0) kb.text(`💳 Выставить счёт · ${money(total, fiat)}`, 'checkout').row().text('Очистить', 'clear');
+    const lines = menu.filter((m) => cart.get(m.id)).map((m) => `${m.emoji} ${m.name} × ${cart.get(m.id)}`);
+    const text = lines.length
+      ? `<b>Новый заказ</b>\n${lines.join('\n')}\n\nИтого: <b>${money(total, fiat)}</b>`
+      : '<b>Новый заказ</b>\nВыберите напитки:';
+    return { text, kb };
+  }
+
+  const roleGuard = (roles) => async (ctx, next) => {
+    const role = cafe.roleOf(ctx.from?.id);
+    if (roles.includes(role)) return next();
+    if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: 'Недостаточно прав', show_alert: true });
+    return ctx.reply('Недостаточно прав для этой команды.');
+  };
+
+  bot.command('start', async (ctx) => {
+    const role = cafe.roleOf(ctx.from.id);
+    if (!role) {
+      return ctx.reply(
+        `☕ <b>${config.cafeName}</b> — касса с оплатой в Zcash.\n\nВы пока не в команде. Ваш Telegram ID: <code>${ctx.from.id}</code>\nПередайте его владельцу кофейни.`,
+        { parse_mode: 'HTML' },
+      );
+    }
+    const cmds = {
+      barista: '/new — новый заказ\n/orders — заказы смены',
+      accountant: '/report — выручка за сегодня\n/report 7 — за 7 дней\n/key — ключ просмотра',
+      owner: '/new — новый заказ\n/orders — заказы\n/report — выручка\n/staff — сотрудники\n/key — ключ просмотра',
+    }[role];
+    await ctx.reply(
+      `☕ <b>${config.cafeName}</b>\nВы вошли как <b>${ROLE_NAME[role]}</b>.\n\n${cmds}`,
+      { parse_mode: 'HTML', reply_markup: appKeyboard() },
+    );
+  });
+
+  // ---------- Заказ в чате ----------
+  bot.command('new', roleGuard(['owner', 'barista']), async (ctx) => {
+    carts.set(ctx.chat.id, new Map());
+    const { text, kb } = cartView(ctx.chat.id);
+    await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+  });
+
+  bot.callbackQuery(/^(add|sub):(\d+)$/, roleGuard(['owner', 'barista']), async (ctx) => {
+    const [, op, idStr] = ctx.match;
+    const id = Number(idStr);
+    const cart = cartOf(ctx.chat.id);
+    const q = (cart.get(id) || 0) + (op === 'add' ? 1 : -1);
+    if (q > 0) cart.set(id, Math.min(q, 99));
+    else cart.delete(id);
+    const { text, kb } = cartView(ctx.chat.id);
+    await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: kb }).catch(() => {});
+    await ctx.answerCallbackQuery();
+  });
+
+  bot.callbackQuery('clear', roleGuard(['owner', 'barista']), async (ctx) => {
+    carts.set(ctx.chat.id, new Map());
+    const { text, kb } = cartView(ctx.chat.id);
+    await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: kb }).catch(() => {});
+    await ctx.answerCallbackQuery();
+  });
+
+  bot.callbackQuery('checkout', roleGuard(['owner', 'barista']), async (ctx) => {
+    const cart = cartOf(ctx.chat.id);
+    const items = [...cart].map(([id, qty]) => ({ id, qty }));
+    try {
+      const order = await cafe.createOrder({ items, baristaId: ctx.from.id, chatId: ctx.chat.id });
+      carts.delete(ctx.chat.id);
+      await ctx.answerCallbackQuery();
+      await ctx.deleteMessage().catch(() => {});
+      await sendInvoice(ctx.chat.id, order);
+    } catch (e) {
+      await ctx.answerCallbackQuery({ text: e.message, show_alert: true });
+    }
+  });
+
+  async function sendInvoice(chatId, order) {
+    const png = await QRCode.toBuffer(order.payment_uri, { margin: 2, width: 640 });
+    const kb = new InlineKeyboard().text('Отменить', `cancel:${order.id}`);
+    if (config.zcash.provider === 'mock') kb.text('🧪 Демо-оплата', `sim:${order.id}`);
+    const msg = await bot.api.sendPhoto(chatId, new InputFile(png, `${order.code}.png`), {
+      caption: invoiceCaption(order),
+      parse_mode: 'HTML',
+      reply_markup: kb,
+    });
+    cafe.setOrderMessage(order.id, chatId, msg.message_id);
+  }
+
+  const HEAD = {
+    awaiting: '⏳ <b>Ожидаем оплату</b>',
+    underpaid: '⚠️ <b>Недоплата</b>',
+    confirming: '🔄 <b>Платёж в сети, ждём подтверждения</b>',
+    paid: '✅ <b>Заказ оплачен</b>',
+    paid_late: '✅ <b>Оплачен после истечения счёта</b>',
+    expired: '⌛ <b>Счёт истёк</b>',
+    expired_partial: '⌛ <b>Счёт истёк с недоплатой — нужен возврат</b>',
+    cancelled: '✖️ <b>Заказ отменён</b>',
+    cancelled_paid: '✖️ <b>Отменён, но деньги пришли — нужен возврат</b>',
+  };
+
+  function invoiceCaption(order) {
+    const items = order.items.map((i) => `${i.emoji} ${i.name} × ${i.qty}`).join('\n');
+    const until = new Date(order.expires_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const open = order.status === 'pending';
+    const conf = order.payments?.length ? Math.min(...order.payments.map((p) => p.confirmations)) : 0;
+    return [
+      `${HEAD[order.phase]} · <code>${order.code}</code>`,
+      '',
+      items,
+      '',
+      `К оплате: <b>${order.amount_zec} ZEC</b> (${money(order.total_fiat, order.fiat)})`,
+      `Курс: 1 ZEC = ${money(order.rate, order.fiat)}${open ? `, зафиксирован до ${until}` : ''}`,
+      order.seen_zat ? `Получено: <b>${order.seen_zec} ZEC</b>` : '',
+      order.phase === 'underpaid' ? `Осталось доплатить: <b>${order.remaining_zec} ZEC</b> (≈ ${money(order.remaining_fiat, order.fiat)})` : '',
+      order.phase === 'confirming' ? `Подтверждений: ${conf} из ${order.min_conf}` : '',
+      order.overpaid_zat ? `Переплата: ${order.overpaid_zec} ZEC` : '',
+      `Memo: <code>${order.memo}</code>`,
+      open && order.phase !== 'confirming' ? `Счёт действует до ${until}` : '',
+      order.status === 'paid' && order.txid ? `tx: <code>${order.txid.slice(0, 16)}…</code>` : '',
+    ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+  }
+
+  bot.callbackQuery(/^cancel:(\d+)$/, roleGuard(['owner', 'barista']), async (ctx) => {
+    try {
+      cafe.cancelOrder(ctx.match[1]);
+      await ctx.answerCallbackQuery({ text: 'Отменён' });
+    } catch (e) {
+      await ctx.answerCallbackQuery({ text: e.message, show_alert: true });
+    }
+  });
+
+  bot.callbackQuery(/^sim:(\d+)$/, roleGuard(['owner', 'barista']), async (ctx) => {
+    const order = cafe.getOrder(ctx.match[1]);
+    if (!order || order.status !== 'pending' || !watcher?.provider.pay) {
+      return ctx.answerCallbackQuery({ text: 'Заказ уже закрыт' });
+    }
+    watcher.provider.pay({ zat: order.remaining_zat, memo: order.memo });
+    await watcher.tick();
+    await ctx.answerCallbackQuery({ text: 'Платёж отправлен в демо-сеть' });
+  });
+
+  // Обновляем карточку счёта при смене статуса (оплата пришла в том числе из Mini App).
+  const refresh = async (order) => {
+    if (!order?.chat_id || !order?.message_id) return;
+    await bot.api
+      .editMessageCaption(order.chat_id, order.message_id, { caption: invoiceCaption(order), parse_mode: 'HTML' })
+      .catch((e) => log.warn(`[bot] edit: ${e.description || e.message}`));
+  };
+  cafe.on('paid', async (order) => {
+    await refresh(order);
+    if (order.chat_id) {
+      await bot.api
+        .sendMessage(order.chat_id, order.paid_late
+          ? `✅ <b>${order.code}</b> оплачен, но уже после истечения счёта. Проверьте, что клиент ещё ждёт заказ.`
+          : `✅ <b>${order.code}</b> оплачен — ${order.seen_zec} ZEC. Можно отдавать заказ!`, {
+          parse_mode: 'HTML',
+          reply_to_message_id: order.message_id || undefined,
+        })
+        .catch(() => {});
+    }
+  });
+  cafe.on('expired', refresh);
+  cafe.on('cancelled', refresh);
+
+  // Частичная оплата, подтверждения, доплата сверху, деньги на отменённый заказ.
+  const notified = new Map(); // order.id → последняя фаза, о которой написали
+  cafe.on('payment', async (order) => {
+    await refresh(order);
+    if (!order.chat_id || notified.get(order.id) === `${order.phase}:${order.seen_zat}`) return;
+    notified.set(order.id, `${order.phase}:${order.seen_zat}`);
+    const reply = { parse_mode: 'HTML', reply_to_message_id: order.message_id || undefined };
+    if (order.phase === 'underpaid') {
+      // Новый QR на остаток с тем же memo — доплата приклеится к этому же заказу.
+      const png = await QRCode.toBuffer(order.payment_uri, { margin: 2, width: 640 });
+      await bot.api
+        .sendPhoto(order.chat_id, new InputFile(png, `${order.code}-rest.png`), {
+          ...reply,
+          caption: `⚠️ <b>${order.code}</b>: пришло ${order.seen_zec} из ${order.amount_zec} ZEC.\nДоплата: <b>${order.remaining_zec} ZEC</b> — QR на остаток.`,
+        })
+        .catch(() => {});
+    } else if (['cancelled_paid', 'expired_partial'].includes(order.phase) || order.overpaid_zat) {
+      const what = order.overpaid_zat ? `переплата ${order.overpaid_zec} ZEC` : `получено ${order.seen_zec} ZEC`;
+      await bot.api.sendMessage(order.chat_id, `💸 <b>${order.code}</b>: ${what}. Нужен возврат клиенту.`, reply).catch(() => {});
+    }
+  });
+
+  // Платёж без кода заказа и без совпадения по сумме — сообщаем владельцам.
+  cafe.on('unmatched', async (p) => {
+    for (const id of config.ownerIds) {
+      await bot.api
+        .sendMessage(id, `❓ Пришло ${p.zec} ZEC без привязки к заказу.\nmemo: <code>${p.memo || '—'}</code>\ntx: <code>${p.txid}</code>`, { parse_mode: 'HTML' })
+        .catch(() => {});
+    }
+  });
+
+  // ---------- Списки и отчёты ----------
+  bot.command('orders', roleGuard(['owner', 'barista', 'accountant']), async (ctx) => {
+    const list = cafe.listOrders({ limit: 10 });
+    if (!list.length) return ctx.reply('Заказов пока нет.');
+    const icon = { pending: '⏳', paid: '✅', expired: '⌛', cancelled: '✖️' };
+    await ctx.reply(
+      list.map((o) => `${icon[o.status]} <code>${o.code}</code> · ${money(o.total_fiat, o.fiat)} · ${o.amount_zec} ZEC`).join('\n'),
+      { parse_mode: 'HTML' },
+    );
+  });
+
+  bot.command('report', roleGuard(['owner', 'accountant']), async (ctx) => {
+    const days = Math.max(1, Math.min(Number(ctx.match) || 1, 366));
+    const from = new Date();
+    from.setHours(0, 0, 0, 0);
+    from.setDate(from.getDate() - (days - 1));
+    const rep = cafe.report({ from: from.toISOString() });
+    const top = rep.byItem.slice(0, 5).map((i) => `${i.emoji} ${i.name}: ${i.qty} шт · ${money(i.fiat, fiat)}`);
+    await ctx.reply(
+      [
+        `📊 <b>Выручка за ${days === 1 ? 'сегодня' : `${days} дн.`}</b>`,
+        `Заказов: <b>${rep.summary.orders}</b>`,
+        `Сумма: <b>${money(rep.summary.fiat, fiat)}</b> = <b>${rep.summary.zec} ZEC</b>`,
+        top.length ? `\nТоп позиций:\n${top.join('\n')}` : '',
+      ].join('\n'),
+      { parse_mode: 'HTML', reply_markup: appKeyboard() },
+    );
+  });
+
+  bot.command('key', roleGuard(['owner', 'accountant']), async (ctx) => {
+    const ufvk = cafe.viewingKey();
+    if (!ufvk) return ctx.reply('Ключ просмотра не задан. Владелец может указать его в настройках кассы.');
+    await ctx.reply(
+      `🔑 <b>Ключ просмотра (UFVK)</b>\nИмпортируйте в кошелёк (Zingo, Zashi, Ywallet) в режиме «только просмотр», чтобы видеть все поступления без права трат.\n\n<code>${ufvk}</code>`,
+      { parse_mode: 'HTML', protect_content: true },
+    );
+  });
+
+  // ---------- Сотрудники ----------
+  bot.command('staff', roleGuard(['owner']), async (ctx) => {
+    const [cmd, id, role, ...name] = (ctx.match || '').split(/\s+/).filter(Boolean);
+    try {
+      if (cmd === 'add') {
+        cafe.upsertStaff({ tg_id: id, role, name: name.join(' ') });
+        return ctx.reply(`Готово: ${id} → ${ROLE_NAME[role]}`);
+      }
+      if (cmd === 'rm') {
+        cafe.removeStaff(id);
+        return ctx.reply(`Удалён: ${id}`);
+      }
+    } catch (e) {
+      return ctx.reply(e.message);
+    }
+    const list = cafe.listStaff().map((s) => `• <code>${s.tg_id}</code> ${s.name || ''} — ${ROLE_NAME[s.role]}`);
+    await ctx.reply(
+      `<b>Сотрудники</b>\n${list.join('\n') || 'пусто'}\n\nДобавить: <code>/staff add ID barista|accountant|owner Имя</code>\nУдалить: <code>/staff rm ID</code>`,
+      { parse_mode: 'HTML' },
+    );
+  });
+
+  bot.catch((err) => log.error('[bot]', err.error?.message || err.message));
+
+  bot.api
+    .setMyCommands([
+      { command: 'new', description: 'Новый заказ' },
+      { command: 'orders', description: 'Последние заказы' },
+      { command: 'report', description: 'Выручка' },
+      { command: 'staff', description: 'Сотрудники (владелец)' },
+      { command: 'key', description: 'Ключ просмотра' },
+    ])
+    .catch(() => {});
+  if (canWebApp) {
+    bot.api
+      .setChatMenuButton({ menu_button: { type: 'web_app', text: 'Касса', web_app: { url: `${config.publicUrl}/` } } })
+      .catch(() => {});
+  }
+
+  return { bot, sendInvoice, formatZec };
+}

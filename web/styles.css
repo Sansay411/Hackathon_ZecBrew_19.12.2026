@@ -1,0 +1,223 @@
+/* Нативный стиль Telegram: цвета берутся из themeParams (--tg-theme-*),
+   вне Telegram — запасная светлая/тёмная палитра. */
+:root {
+  --bg: var(--tg-theme-secondary-bg-color, #efeff4);
+  --card: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #ffffff));
+  --text: var(--tg-theme-text-color, #000000);
+  --hint: var(--tg-theme-hint-color, #8e8e93);
+  --subtitle: var(--tg-theme-subtitle-text-color, var(--hint));
+  --link: var(--tg-theme-link-color, #2481cc);
+  --accent: var(--tg-theme-button-color, #2481cc);
+  --accent-text: var(--tg-theme-button-text-color, #ffffff);
+  --section-head: var(--tg-theme-section-header-text-color, #6d6d72);
+  --sep: var(--tg-theme-section-separator-color, rgba(60, 60, 67, 0.18));
+  --danger: var(--tg-theme-destructive-text-color, #ff3b30);
+  --zec: #f4b728;
+  --zec-deep: #e8891c;
+  --coffee: #2b1d14;
+  --ok: #31b545;
+  --radius: 12px;
+  --tab-h: 56px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  html.no-tg {
+    --bg: #000000;
+    --card: #1c1c1e;
+    --text: #ffffff;
+    --hint: #8d8e93;
+    --link: #64b5ef;
+    --accent: #3e88f7;
+    --section-head: #8d8e93;
+    --sep: rgba(84, 84, 88, 0.55);
+  }
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body {
+  font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, "Segoe UI", Helvetica, Arial, sans-serif;
+  min-height: 100vh;
+  padding-bottom: calc(var(--tab-h) + var(--safe-b) + 16px);
+  overscroll-behavior-y: none;
+}
+body.has-main { padding-bottom: calc(var(--tab-h) + var(--safe-b) + 84px); }
+body.no-tabs { padding-bottom: calc(var(--safe-b) + 24px); }
+body.no-tabs.has-main { padding-bottom: calc(var(--safe-b) + 88px); }
+button { font: inherit; color: inherit; }
+img { display: block; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; word-break: break-all; }
+.hint { color: var(--hint); }
+.center { text-align: center; }
+
+#app { max-width: 560px; margin: 0 auto; padding: 8px 0 0; }
+.view { animation: fade 0.18s ease-out; }
+@keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* ---------- splash ---------- */
+.splash { display: grid; place-items: center; gap: 20px; padding-top: 30vh; }
+.splash img { width: 88px; height: 88px; }
+.spinner { width: 24px; height: 24px; border-radius: 50%; border: 2.5px solid var(--sep); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- header ---------- */
+.topbar { display: flex; align-items: center; gap: 12px; padding: 8px 16px 12px; }
+.topbar img { width: 40px; height: 40px; }
+.topbar .title { font-size: 17px; font-weight: 600; }
+.topbar .sub { color: var(--hint); font-size: 13px; }
+.topbar .spacer { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--card); font-size: 13px; color: var(--subtitle); }
+.chip.net::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--zec); }
+
+/* ---------- sections & cells (как в настройках Telegram) ---------- */
+.section-title { margin: 20px 16px 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.02em; color: var(--section-head); }
+.section { background: var(--card); margin: 0 12px; border-radius: var(--radius); overflow: hidden; }
+.section + .section { margin-top: 12px; }
+.section-foot { margin: 6px 16px 0; font-size: 13px; color: var(--hint); }
+.cell { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 10px 16px; position: relative; width: 100%; background: none; border: 0; text-align: left; }
+.cell + .cell::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: 0.5px solid var(--sep); }
+.cell.icon + .cell.icon::before { left: 60px; }
+button.cell:active, .cell.tap:active { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.cell .ico { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; font-size: 18px; flex: none; background: color-mix(in srgb, var(--zec) 22%, transparent); }
+.cell .body { flex: 1; min-width: 0; }
+.cell .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell .desc { font-size: 13px; color: var(--hint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell .val { color: var(--hint); text-align: right; flex: none; }
+.cell .val b { color: var(--text); font-weight: 500; display: block; }
+.cell .link { color: var(--link); }
+.cell.danger { color: var(--danger); justify-content: center; }
+.cell.action { color: var(--link); }
+
+/* ---------- POS: категории и сетка напитков ---------- */
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 12px 12px; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chips button { flex: none; border: 0; padding: 7px 14px; border-radius: 999px; background: var(--card); color: var(--text); font-weight: 500; }
+.chips button.on { background: var(--accent); color: var(--accent-text); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; padding: 0 12px; }
+.item {
+  position: relative; border: 0; border-radius: 16px; background: var(--card); padding: 14px 8px 12px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 124px;
+  transition: transform 0.08s ease, box-shadow 0.15s;
+}
+.item:active { transform: scale(0.96); }
+.item .emoji { font-size: 38px; line-height: 1.1; }
+.item .name { font-weight: 500; font-size: 14px; text-align: center; }
+.item .price { color: var(--hint); font-size: 13px; }
+.item.in { box-shadow: inset 0 0 0 2px var(--accent); }
+.item .qty {
+  position: absolute; top: 8px; right: 8px; min-width: 24px; height: 24px; border-radius: 12px; padding: 0 7px;
+  background: var(--accent); color: var(--accent-text); font-size: 13px; font-weight: 600; display: grid; place-items: center;
+}
+.stepper { display: inline-flex; align-items: center; gap: 2px; background: color-mix(in srgb, var(--text) 7%, transparent); border-radius: 10px; }
+.stepper button { width: 32px; height: 30px; border: 0; background: none; font-size: 18px; color: var(--link); border-radius: 10px; }
+.stepper span { min-width: 20px; text-align: center; font-weight: 600; }
+
+/* ---------- счёт (в духе Wallet) ---------- */
+.invoice { padding: 4px 0 8px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 14px; font-weight: 500; }
+.pill.pending { background: color-mix(in srgb, var(--zec) 22%, transparent); color: color-mix(in srgb, var(--zec-deep) 80%, var(--text)); }
+.pill.pending::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--zec-deep); animation: pulse 1.2s ease-in-out infinite; }
+.pill.paid { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.pill.expired, .pill.cancelled { background: color-mix(in srgb, var(--hint) 18%, transparent); color: var(--hint); }
+.pill.warn { background: color-mix(in srgb, var(--zec-deep) 22%, transparent); color: color-mix(in srgb, #b8600a 85%, var(--text)); }
+.pill.confirming { background: color-mix(in srgb, var(--link) 16%, transparent); color: var(--link); }
+.pill.confirming::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .9s linear infinite; }
+.alert { margin: 12px 16px 0; padding: 12px 14px; border-radius: 12px; font-size: 14px; line-height: 1.4; }
+.alert.warn { background: color-mix(in srgb, var(--zec-deep) 14%, var(--card)); color: var(--text); }
+@keyframes pulse { 50% { opacity: 0.3; transform: scale(0.8); } }
+
+.amount { text-align: center; padding: 14px 16px 4px; }
+.amount .zec { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.amount .zec small { font-size: 22px; font-weight: 600; color: var(--hint); margin-left: 4px; }
+.amount .fiat { color: var(--hint); margin-top: 2px; }
+
+.qr-card { margin: 14px auto 6px; width: min(78vw, 300px); aspect-ratio: 1; padding: 14px; background: #fff; border-radius: 24px; position: relative; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08); }
+.qr-card img { width: 100%; height: 100%; image-rendering: pixelated; }
+.qr-card .badge { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; transform: translate(-50%, -50%); background: #fff; border-radius: 14px; padding: 4px; }
+.qr-card .badge img { width: 100%; height: 100%; }
+.qr-card.dim img:first-child { filter: blur(6px) grayscale(1); opacity: 0.35; }
+
+.actions { display: flex; gap: 8px; padding: 12px; }
+.actions .btn { flex: 1; }
+.btn {
+  border: 0; border-radius: 12px; padding: 12px 10px; font-weight: 600; display: inline-flex; flex-direction: column; align-items: center; gap: 4px;
+  background: var(--card); color: var(--link); text-decoration: none; font-size: 13px;
+}
+.btn .i { font-size: 20px; }
+.btn.primary { background: var(--accent); color: var(--accent-text); flex-direction: row; justify-content: center; font-size: 15px; padding: 14px; }
+.btn.ghost { background: none; }
+.btn:active { opacity: 0.7; }
+
+.success { text-align: center; padding: 40px 16px 12px; }
+.success .check {
+  width: 96px; height: 96px; margin: 0 auto 18px; border-radius: 50%; background: var(--ok); color: #fff; display: grid; place-items: center; font-size: 52px;
+  animation: pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both; box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 50%, transparent);
+}
+.success .check { animation: pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both, ring 1.4s ease-out 0.3s; }
+@keyframes pop { from { transform: scale(0.3); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes ring { to { box-shadow: 0 0 0 28px transparent; } }
+.success h2 { margin: 0 0 6px; font-size: 26px; }
+
+/* ---------- отчёт ---------- */
+.balance { margin: 4px 12px 0; padding: 20px; border-radius: 20px; color: var(--coffee); background: linear-gradient(135deg, var(--zec), var(--zec-deep)); }
+.balance .cap { font-size: 13px; font-weight: 500; opacity: 0.75; }
+.balance .big { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; margin: 4px 0 2px; }
+.balance .row { display: flex; justify-content: space-between; font-weight: 500; opacity: 0.85; }
+.segmented { display: flex; margin: 0 12px 12px; padding: 2px; background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 10px; }
+.segmented button { flex: 1; border: 0; background: none; padding: 7px 4px; border-radius: 8px; font-weight: 500; font-size: 13px; }
+.segmented button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.bars { display: flex; align-items: flex-end; gap: 4px; height: 96px; padding: 16px; }
+.bars div { flex: 1; background: var(--zec); border-radius: 4px 4px 0 0; min-height: 2px; }
+
+/* ---------- формы ---------- */
+.field { display: flex; align-items: center; gap: 10px; }
+.field input, .field select, textarea {
+  flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; padding: 4px 0; outline: none;
+}
+textarea { width: 100%; resize: vertical; min-height: 80px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+input.price {
+  width: 84px; flex: none; text-align: right; border: 0; outline: none; font: inherit; color: var(--text);
+  background: color-mix(in srgb, var(--text) 7%, transparent); border-radius: 8px; padding: 6px 8px;
+}
+.switch { appearance: none; width: 51px; height: 31px; border-radius: 16px; background: color-mix(in srgb, var(--hint) 40%, transparent); position: relative; flex: none; transition: background 0.2s; cursor: pointer; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2); transition: transform 0.2s; }
+.switch:checked { background: var(--ok); }
+.switch:checked::after { transform: translateX(20px); }
+
+.empty { text-align: center; padding: 48px 24px; color: var(--hint); }
+.empty .e { font-size: 48px; margin-bottom: 8px; }
+
+/* ---------- таббар ---------- */
+#tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; justify-content: center;
+  padding-bottom: var(--safe-b); background: color-mix(in srgb, var(--card) 88%, transparent);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 0.5px solid var(--sep);
+}
+#tabbar[hidden], .main-button[hidden] { display: none; }
+#tabbar button { flex: 1; max-width: 140px; height: var(--tab-h); border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--hint); }
+#tabbar button .i { font-size: 22px; line-height: 1; filter: grayscale(1); opacity: 0.7; }
+#tabbar button.on { color: var(--accent); }
+#tabbar button.on .i { filter: none; opacity: 1; }
+
+/* Кнопка-заменитель MainButton вне Telegram */
+.main-button {
+  position: fixed; left: 12px; right: 12px; z-index: 11; bottom: calc(var(--tab-h) + var(--safe-b) + 10px);
+  max-width: 536px; margin: 0 auto; height: 50px; border: 0; border-radius: 12px;
+  background: var(--accent); color: var(--accent-text); font-weight: 600; font-size: 16px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+}
+body.no-tabs .main-button { bottom: calc(var(--safe-b) + 12px); }
+.main-button:disabled { opacity: 0.5; }
+
+#toast {
+  position: fixed; left: 50%; top: 16px; z-index: 20; transform: translate(-50%, -140%); transition: transform 0.25s ease;
+  background: rgba(40, 40, 40, 0.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90vw;
+}
+#toast.show { transform: translate(-50%, 0); }
+
+#devbar { display: flex; gap: 6px; align-items: center; justify-content: center; padding: 8px; font-size: 12px; color: var(--hint); }
+#devbar[hidden] { display: none; }
+#devbar button { border: 0; border-radius: 8px; padding: 4px 10px; background: var(--card); font-size: 12px; }
+#devbar button.on { background: var(--zec); color: var(--coffee); font-weight: 600; }
+.back { border: 0; background: none; color: var(--link); font-size: 16px; padding: 4px 0; }
