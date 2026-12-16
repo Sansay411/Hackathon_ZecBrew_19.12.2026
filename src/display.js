@@ -118,7 +118,7 @@ export function createPublicApi({ cafe, config, rates }) {
   r.get('/orders/:code', async (req, res) => {
     const token = checkToken(req);
     const order = cafe.getOrderByCode(req.params.code);
-    if (!order || order.source !== 'self' || !safeEq(req.query.k, orderKey(cafe, token, order))) throw new HttpError(404, 'Заказ не найден');
+    if (!order || order.source !== 'self' || !safeEq(req.query.k ?? req.get('x-order-key'), orderKey(cafe, token, order))) throw new HttpError(404, 'Заказ не найден');
     res.json(publicOrder(await withQr(order)));
   });
 
@@ -127,7 +127,7 @@ export function createPublicApi({ cafe, config, rates }) {
     const token = checkToken(req);
     if (config.zcash.provider !== 'mock') throw new HttpError(404, 'Доступно только в режиме mock');
     const order = cafe.getOrderByCode(req.params.code);
-    if (!order || order.source !== 'self' || !safeEq(req.query.k, orderKey(cafe, token, order))) throw new HttpError(404, 'Заказ не найден');
+    if (!order || order.source !== 'self' || !safeEq(req.query.k ?? req.get('x-order-key'), orderKey(cafe, token, order))) throw new HttpError(404, 'Заказ не найден');
     const updated = await simulateDemoOrder({ cafe, watcher: req.app.locals.watcher, id: order.id });
     res.json(publicOrder(await withQr(updated)));
   });

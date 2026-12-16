@@ -1,6 +1,6 @@
 import express from 'express';
 import QRCode from 'qrcode';
-import { authMiddleware, requireRole } from './auth.js';
+import { authMiddleware, devStaff, requireRole } from './auth.js';
 import { HttpError } from './errors.js';
 import { formatZec } from './zcash/zip321.js';
 import { mountDisplayStaff } from './display.js';
@@ -34,6 +34,57 @@ export function checkedItems(items) {
     ids.add(id);
     return { id, qty };
   });
+}
+
+function positiveInt(value, max = Number.MAX_SAFE_INTEGER) {
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) value = Number(value);
+  if (!Number.isSafeInteger(value) || value <= 0 || value > max) throw new HttpError(400, 'Неверное целое число');
+  return value;
+}
+
+function fieldText(value, max, emptyOK = false) {
+  if (typeof value !== 'string' || value.length > max || /[\u0000-\u001f\u007f]/u.test(value) || (!emptyOK && !value.trim())) {
+    throw new HttpError(400, 'Проверьте текстовое поле');
+  }
+  return value.trim();
+}
+
+function menuFields(body, patch = false) {
+  if (!body || Array.isArray(body) || typeof body !== 'object') throw new HttpError(400, 'Нужны данные позиции');
+  const fields = {};
+  if (!patch || body.name !== undefined) fields.name = fieldText(body.name, 80);
+  if (body.category !== undefined) fields.category = fieldText(body.category, 40);
+  if (body.emoji !== undefined) fields.emoji = fieldText(body.emoji, 16, true);
+  if (!patch || body.price_fiat !== undefined) {
+    const price = body.price_fiat;
+    if (!['number', 'string'].includes(typeof price) || !/^\d{1,8}(\.\d{1,2})?$/.test(price) || !(Number(price) > 0)) {
+      throw new HttpError(400, 'Цена должна быть положительной, до двух знаков после запятой');
+    }
+    fields.price_fiat = Number(price);
+  }
+  if (patch && body.active !== undefined) {
+    if (![true, false, 1, 0].includes(body.active)) throw new HttpError(400, 'Неверное значение доступности');
+    fields.active = Boolean(body.active);
+  }
+  if (!Object.keys(fields).length) throw new HttpError(400, 'Нет полей для изменения');
+  return fields;
+}
+
+function staffOrder(order, role) {
+  // Telegram routing IDs and full incoming wallet notes do not belong on the till.
+  const { chat_id, message_id, barista_id, ...out } = order;
+  if (role === 'barista' && out.payments) {
+    out.payments = out.payments.map(({ txid, pool, zat, zec, match, confirmations, height, seen_at }) =>
+      ({ txid, pool, zat, zec, match, confirmations, height, seen_at }));
+  }
+  return out;
+}
+
+export function csvCell(value) {
+  let text = String(value ?? '');
+  // Escape spreadsheet formulas in textual cells only. Negative numeric FX values stay numeric.
+  if (typeof value === 'string' && /^\s*[=+\-@]/u.test(text)) text = "'" + text;
+  return /[",;\n\r]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
 }
 
 const startOfDay = () => {
@@ -78,42 +129,44 @@ export function createApi({ cafe, config, watcher, rates }) {
   r.get('/menu', anyRole, (req, res) => {
     res.json(cafe.listMenu({ all: req.role === 'owner' && req.query.all === '1' }));
   });
-  r.post('/menu', owner, (req, res) => res.json(cafe.addMenuItem(req.body)));
-  r.put('/menu/:id', owner, (req, res) => res.json(cafe.updateMenuItem(req.params.id, req.body)));
+  r.post('/menu', owner, (req, res) => res.json(cafe.addMenuItem(menuFields(req.body))));
+  r.put('/menu/:id', owner, (req, res) => res.json(cafe.updateMenuItem(positiveInt(req.params.id), menuFields(req.body, true))));
 
   // ----- Заказы -----
   r.post('/orders', staff, async (req, res) => {
     const order = await cafe.createOrder({ items: checkedItems(req.body?.items), baristaId: req.user.id });
-    res.status(201).json(await withQr(order));
+    res.status(201).json(await withQr(staffOrder(order, req.role)));
   });
 
   r.get('/orders', anyRole, (req, res) => {
-    const opts = { status: req.query.status || undefined, limit: req.query.limit };
+    const { status, limit } = req.query;
+    if (status !== undefined && !['pending', 'paid', 'cancelled', 'expired'].includes(status)) throw new HttpError(400, 'Неверный статус');
+    const opts = { status, limit: limit === undefined ? 50 : positiveInt(limit, 500) };
     if (req.role === 'barista') opts.since = startOfDay(); // бариста видит только текущую смену
-    res.json(cafe.listOrders(opts));
+    res.json(cafe.listOrders(opts).map((o) => staffOrder(o, req.role)));
   });
 
   r.get('/orders/:id', anyRole, async (req, res) => {
-    const order = cafe.getOrder(req.params.id);
+    const order = cafe.getOrder(positiveInt(req.params.id));
     // Бариста видит только заказы текущей смены — как и в списке заказов.
     if (!order || (req.role === 'barista' && order.created_at < startOfDay())) throw new HttpError(404, 'Заказ не найден');
-    res.json(await withQr(order));
+    res.json(await withQr(staffOrder(order, req.role)));
   });
 
   r.post('/orders/:id/cancel', staff, (req, res) => {
-    const order = cafe.getOrder(req.params.id);
+    const order = cafe.getOrder(positiveInt(req.params.id));
     if (!order || (req.role === 'barista' && order.created_at < startOfDay())) throw new HttpError(404, 'Заказ не найден');
-    res.json(cafe.cancelOrder(req.params.id));
+    res.json(staffOrder(cafe.cancelOrder(order.id), req.role));
   });
 
   // Демо без сети: «клиент отправил платёж». Платёж идёт через тот же конвейер, что и настоящий:
   // мемпул → подтверждения → «оплачен». kind: full | under | over | nomemo
   r.post('/orders/:id/simulate', staff, async (req, res) => {
     if (config.zcash.provider !== 'mock') throw new HttpError(404, 'Доступно только в режиме mock');
-    const order = cafe.getOrder(req.params.id);
+    const order = cafe.getOrder(positiveInt(req.params.id));
     if (!order || (req.role === 'barista' && order.created_at < startOfDay())) throw new HttpError(404, 'Заказ не найден');
     const updated = await simulateDemoOrder({ cafe, watcher, id: order.id, kind: req.body?.kind ?? 'full' });
-    res.json(await withQr(updated));
+    res.json(await withQr(staffOrder(updated, req.role)));
   });
 
   // ----- Курс: что сейчас покажет новый счёт -----
@@ -137,7 +190,7 @@ export function createApi({ cafe, config, watcher, rates }) {
 
   // ----- Отчёты (бухгалтер / владелец) -----
   const period = (q) => {
-    const days = Math.max(1, Math.min(Number(q.days) || 1, 366));
+    const days = q.days === undefined ? 1 : positiveInt(q.days, 366);
     const from = new Date();
     from.setHours(0, 0, 0, 0);
     from.setDate(from.getDate() - (days - 1));
@@ -145,10 +198,16 @@ export function createApi({ cafe, config, watcher, rates }) {
   };
 
   r.get('/payments', books, (req, res) => {
-    res.json(cafe.listPayments({ unmatchedOnly: req.query.unmatched === '1', limit: req.query.limit }));
+    const { unmatched, limit } = req.query;
+    if (unmatched !== undefined && !['0', '1'].includes(unmatched)) throw new HttpError(400, 'Неверный фильтр');
+    res.json(cafe.listPayments({ unmatchedOnly: unmatched === '1', limit: limit === undefined ? 200 : positiveInt(limit, 1000) }));
   });
 
-  r.get('/report', books, (req, res) => res.json(cafe.report(period(req.query))));
+  r.get('/report', books, (req, res) => {
+    const report = cafe.report(period(req.query));
+    for (const key of ['payments', 'attention']) report[key] = report[key].map((o) => staffOrder(o, req.role));
+    res.json(report);
+  });
 
   r.get('/report.csv', books, (req, res) => {
     const rep = cafe.report(period(req.query));
@@ -159,7 +218,7 @@ export function createApi({ cafe, config, watcher, rates }) {
     }
     res.type('text/csv; charset=utf-8')
       .attachment('zecbrew-report.csv')
-      .send('﻿' + rows.map((r) => r.join(';')).join('\n'));
+      .send('﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\n'));
   });
 
   // A viewing key can reveal the entire shop history. Do not copy it to a
@@ -175,10 +234,25 @@ export function createApi({ cafe, config, watcher, rates }) {
   mountDisplayStaff(r, { cafe, config, staff, owner });
 
   // ----- Сотрудники (владелец) -----
-  r.get('/staff', owner, (req, res) => res.json(cafe.listStaff()));
-  r.post('/staff', owner, (req, res) => res.json(cafe.upsertStaff(req.body || {})));
+  const fixtures = config.devAuth ? devStaff : [];
+  function mutableStaffId(req, id) {
+    id = positiveInt(id);
+    if (id === req.user.id || config.ownerIds.includes(id) || fixtures.some((s) => s.tg_id === id)) {
+      throw new HttpError(403, 'Свою или закреплённую роль нельзя менять через кассу');
+    }
+    return id;
+  }
+  r.get('/staff', owner, (req, res) => {
+    const rows = cafe.listStaff().filter((s) => !fixtures.some((d) => d.tg_id === s.tg_id));
+    res.json([...fixtures, ...rows.map((s) => config.ownerIds.includes(s.tg_id) ? { ...s, role: 'owner', fixed: true } : s)]);
+  });
+  r.post('/staff', owner, (req, res) => {
+    const id = mutableStaffId(req, req.body?.tg_id);
+    const { name = '', role } = req.body;
+    res.json(cafe.upsertStaff({ tg_id: id, name: fieldText(name, 80, true), role }));
+  });
   r.delete('/staff/:id', owner, (req, res) => {
-    cafe.removeStaff(req.params.id);
+    cafe.removeStaff(mutableStaffId(req, req.params.id));
     res.json({ ok: true });
   });
 

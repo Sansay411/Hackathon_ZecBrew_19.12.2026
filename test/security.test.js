@@ -5,7 +5,7 @@ import express from 'express';
 import { bindAccessScope } from '../src/auth.js';
 import { openDb } from '../src/db.js';
 import { CafeService } from '../src/services/orders.js';
-import { createApi } from '../src/api.js';
+import { createApi, csvCell } from '../src/api.js';
 import { createPublicApi } from '../src/display.js';
 import { unsafeConfigError, listenHost } from '../src/config.js';
 
@@ -43,7 +43,7 @@ test('API: роли ограничивают доступ к ключу, отч�
     assert.equal((await call('/menu', 9)).status, 403, 'гость без роли');
     assert.equal((await call('/viewing-key', 2)).status, 403, 'бариста не видит UFVK');
     assert.equal((await call('/report', 2)).status, 403, 'бариста не видит выручку');
-    assert.equal((await call('/viewing-key', 3)).status, 200, 'бухгалтер видит UFVK');
+    assert.equal((await call('/viewing-key', 3)).status, 200, 'бухгалтер видит статус настройки ключа');
     assert.equal((await call('/orders', 3, { method: 'POST', body: '{"items":[{"id":1,"qty":1}]}' })).status, 403, 'бухгалтер не выставляет счета');
     assert.equal((await call('/staff', 2)).status, 403, 'бариста не управляет командой');
     const created = await call('/orders', 2, { method: 'POST', body: '{"items":[{"id":1,"qty":1}]}' });
@@ -155,6 +155,9 @@ test('QR для меню не показывает текущий чужой с�
     const receipt = await (await call('/public/orders?t=' + menuToken, null, post({ items: [{ id: 1, qty: 2 }] }))).json();
     const receiptURL = '/public/orders/' + receipt.code + '?k=' + receipt.key + '&t=' + menuToken;
     assert.equal((await call(receiptURL)).status, 200);
+    const headers = { 'x-display-token': menuToken, 'x-order-key': receipt.key };
+    assert.equal((await call('/public/orders/' + receipt.code, null, { headers })).status, 200);
+    assert.equal((await call('/public/orders/' + receipt.code, null, { headers: { 'x-display-token': menuToken } })).status, 404);
     assert.equal((await call('/display/rotate', 1, post({}))).status, 200);
     for (const url of [menuURL, '/public/display?t=' + link.token, receiptURL]) assert.equal((await call(url)).status, 403);
   });
@@ -210,4 +213,80 @@ test('HTTP ошибки и ответы не содержат исходный J
     assert.equal(error.status, 500);
     assert.doesNotMatch(await error.text(), /internal detail/);
   });
+});
+
+test('управление командой: защищённые роли, строгий Telegram ID и корректные данные формы', async (t) => {
+  const { app, cafe, db } = makeApp();
+  t.after(() => db.close());
+  cafe.upsertStaff({ tg_id: 4, name: 'Управляющий', role: 'owner' });
+  await withServer(app, async (call) => {
+    for (const id of ['2e0', true, null, [2], 2.5, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal((await call('/staff', 1, post({ tg_id: id, role: 'owner' }))).status, 400);
+    }
+    for (const id of [1, 4, 1002]) {
+      assert.equal((await call('/staff', 4, post({ tg_id: id, role: 'accountant' }))).status, 403);
+      assert.equal((await call('/staff/' + id, 4, { method: 'DELETE' })).status, 403);
+    }
+    assert.equal((await call('/staff', 3, post({ tg_id: 9, role: 'owner' }))).status, 403);
+    assert.equal((await call('/staff', 1, post({ tg_id: '123456789012', name: 'Смена', role: 'barista' }))).status, 200);
+    assert.equal(cafe.roleOf(123456789012), 'barista');
+    assert.equal((await call('/staff/123456789012', 1, { method: 'DELETE' })).status, 200);
+    assert.equal(cafe.roleOf(123456789012), null);
+  });
+});
+
+test('API: ограничения полей и запросов не допускают преобразования неполных значений', async (t) => {
+  const { app, db } = makeApp();
+  t.after(() => db.close());
+  await withServer(app, async (call) => {
+    for (const url of ['/menu/1', '/menu/abc']) {
+      const bad = { method: 'PUT', body: JSON.stringify({ active: 'false' }) };
+      assert.equal((await call(url, 1, bad)).status, 400);
+    }
+    for (const path of ['/orders/-1', '/orders?limit=-1', '/orders?limit=1&limit=2', '/orders?status=bad',
+      '/payments?limit=-99', '/payments?unmatched=yes', '/report?days=367', '/report.csv?days=1.5']) {
+      assert.equal((await call(path, 1)).status, 400, path);
+    }
+    for (const item of [{ name: ' ', price_fiat: 1 }, { name: {}, price_fiat: 1 }, { name: 'Кофе', price_fiat: [5] },
+      { name: 'Кофе', price_fiat: 'NaN' }, { name: 'Кофе', price_fiat: '1e100' }]) {
+      assert.equal((await call('/menu', 1, post(item))).status, 400);
+    }
+    const form = post({ name: ' Чай ', category: 'Напитки', emoji: '🍵', price_fiat: '900' });
+    const tea = await (await call('/menu', 1, form)).json();
+    assert.equal(tea.name, 'Чай');
+    assert.equal(tea.price_fiat, 900);
+    assert.equal((await call('/menu/' + tea.id, 1, { method: 'PUT', body: '{"active":false}' })).status, 200);
+  });
+});
+
+test('бариста не получает личные Telegram ID и содержимое входящего memo', async (t) => {
+  const { app, cafe, db } = makeApp();
+  t.after(() => db.close());
+  const order = await cafe.createOrder({ items: [{ id: 1, qty: 1 }], baristaId: 2, chatId: 777 });
+  cafe.setOrderMessage(order.id, 777, 888);
+  const payment = { txid: 'ab'.repeat(32), index: 0, pool: 'orchard', memo: order.memo, zat: order.amount_zat, confirmations: 1 };
+  cafe.ingestPayments([payment]);
+  await withServer(app, async (call) => {
+    const current = await (await call('/orders/' + order.id, 2)).json();
+    const [list] = await (await call('/orders', 2)).json();
+    const [report] = (await (await call('/report', 3)).json()).payments;
+    for (const o of [current, list, report]) {
+      for (const field of ['chat_id', 'message_id', 'barista_id']) assert.ok(!(field in o));
+    }
+    assert.equal(current.payments[0].memo, undefined);
+    assert.equal(current.payments[0].txid, payment.txid);
+    assert.equal(current.memo, order.memo);
+    assert.equal(current.payment_uri, order.payment_uri);
+    assert.equal((await call('/payments', 2)).status, 403);
+    assert.equal((await (await call('/payments', 3)).json())[0].memo, order.memo);
+  });
+});
+
+test('CSV: текстовые поля безопасны для таблиц и не разбивают строки', () => {
+  assert.equal(csvCell('A;B'), '"A;B"');
+  assert.equal(csvCell('A"B'), '"A""B"');
+  assert.equal(csvCell('A\nB'), '"A\nB"');
+  assert.equal(csvCell('=1'), "'=1");
+  assert.equal(csvCell('  +1'), "'  +1");
+  assert.equal(csvCell(-12.4), '-12.4');
 });
