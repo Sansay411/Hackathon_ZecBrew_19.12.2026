@@ -5,21 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { decodeMemo } from './watcher.js';
+import { assertViewOnly, withWalletLock } from './diversified.js';
 
 const POOL = { 0: 'transparent', 2: 'sapling', 3: 'orchard' };
 export const txidHex = (bytes) => Buffer.from(bytes).reverse().toString('hex');
-
-export function assertViewOnly(db, ufvk) {
-  const account = db.prepare(`
-    SELECT count(*) AS total,
-      sum(account_kind = 1 AND has_spend_key = 0 AND ufvk = ?) AS matches
-    FROM accounts`).get(ufvk || '');
-  if (!ufvk || account.total !== 1 || account.matches !== 1) {
-    throw new Error('Ожидается один view-only аккаунт с указанным ZCASH_UFVK');
-  }
-}
-
-const withWalletLock = (_, task) => task();
 
 function inspect(dbFile, ufvk, select) {
   const db = new DatabaseSync(dbFile, { readOnly: true });

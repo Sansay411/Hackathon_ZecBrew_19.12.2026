@@ -2,6 +2,7 @@
 import { iconHtml, ui3d, svg, initTelegram } from '/icons.js';
 import { configureFullscreen } from '/fullscreen.js';
 import { readCartDraft, writeCartDraft } from '/draft.js';
+import { renderReconciliation } from './reconciliation.js';
 
 const cloudMode = /^app\d+\.tgcloud\.ai$/.test(location.hostname);
 if (cloudMode) document.documentElement.classList.add('zb-cloud');
@@ -1483,7 +1484,8 @@ async function renderReport() {
       <span class="val"><b>${money(p.total_fiat)}</b>${dateTime(p.paid_at)}</span></button>`).join('') || '<div class="cell hint">Пока пусто</div>'}
     </div>
     <div class="section" style="margin-top:12px"><button class="cell action" data-csv>${svg('download', 18)} Выгрузить CSV</button></div>
-    <p class="section-foot">Суммы считаются по зачисленным платежам. Сверить их с блокчейном можно по ключу просмотра.</p>
+    ${renderReconciliation(rep.reconciliation, { esc, zecLabel, dateTime })}
+    ${rep.reconciliation ? '<div class="section" style="margin-top:12px"><button class="cell action" data-reconciliation-csv>Выгрузить сверку CSV</button></div>' : ''}
   `);
   el.addEventListener('click', async (e) => {
     if (onCopyClick(e)) return;
@@ -1501,11 +1503,13 @@ async function renderReport() {
       } catch (err) { toast(err.message); }
       return;
     }
-    if (e.target.closest('[data-csv]')) {
+    const reconcileCsv = e.target.closest('[data-reconciliation-csv]');
+    if (reconcileCsv || e.target.closest('[data-csv]')) {
       try {
-        const res = await api(`/report.csv?days=${state.reportDays}`, { raw: true });
+        const endpoint = reconcileCsv ? '/report/reconciliation.csv' : '/report.csv';
+        const res = await api(endpoint + '?days=' + state.reportDays, { raw: true });
         const url = URL.createObjectURL(await res.blob());
-        Object.assign(document.createElement('a'), { href: url, download: `zecbrew-${state.reportDays}d.csv` }).click();
+        Object.assign(document.createElement('a'), { href: url, download: `zecbrew-${reconcileCsv ? 'reconciliation-' : ''}${state.reportDays}d.csv` }).click();
         setTimeout(() => URL.revokeObjectURL(url), 5000);
       } catch (err) { toast(err.message); }
     }

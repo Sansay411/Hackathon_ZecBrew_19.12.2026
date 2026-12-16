@@ -43,7 +43,7 @@ function makeProvider() {
   }
   if (z.provider === 'devtool') {
     const lwd = new LightwalletdClient(z.lightwalletd);
-    return new DevtoolProvider({ bin: z.devtoolBin, walletDir: z.walletDir, server: z.lightwalletd, lwd, syncMs: z.syncMs });
+    return new DevtoolProvider({ bin: z.devtoolBin, walletDir: z.walletDir, server: z.lightwalletd, lwd, network: z.network, ufvk: z.ufvk, address: z.address, syncMs: z.syncMs });
   }
   if (z.provider !== 'mock') throw new Error(`PAYMENT_PROVIDER: mock | devtool | rpc, а не «${z.provider}»`);
   return new MockProvider();

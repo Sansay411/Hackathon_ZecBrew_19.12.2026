@@ -21,6 +21,7 @@ export function reconciliationExplorerUrl(network, txid, proposed) {
 export function renderReconciliation(rep, { esc, zecLabel, dateTime }) {
   if (!rep || !Array.isArray(rep.rows)) return '';
   const sim = rep.source === 'mock';
+  const unit = rep.network === 'test' && !sim ? 'TAZ' : 'ZEC';
   const synced = rep.synced_at ? new Date(rep.synced_at) : null;
   const labels = [];
   if (sim) labels.push('Симулированные платежи: блокчейн не использовался.');
@@ -36,7 +37,7 @@ export function renderReconciliation(rep, { esc, zecLabel, dateTime }) {
       Number.isSafeInteger(row.confirmations) ? 'Подтверждений: ' + row.confirmations : ''].filter(Boolean).join(' · ');
     return '<details class="section" style="margin-bottom:8px"><summary class="cell tap">' +
       '<span class="body"><b>' + esc(label) + '</b><span class="desc" style="display:block">' + esc(title) + '</span></span>' +
-      '<b class="val num">' + zecLabel(row.zec) + ' ZEC</b></summary>' +
+      '<b class="val num">' + zecLabel(row.zec) + ' ' + unit + '</b></summary>' +
       '<div class="cell"><div class="body"><span class="desc">txid</span><div class="mono">' +
       esc(txid || '—') + '</div><div class="desc" style="white-space:normal;overflow-wrap:anywhere">Memo: ' +
       esc(row.memo || '—') + '</div>' + (meta ? '<div class="desc">' + esc(meta) + '</div>' : '') + '</div></div>' +

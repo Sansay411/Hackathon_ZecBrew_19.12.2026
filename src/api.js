@@ -209,6 +209,15 @@ export function createApi({ cafe, config, watcher, rates }) {
     res.json(report);
   });
 
+  r.get('/report/reconciliation.csv', books, (req, res) => {
+    const rep = cafe.report(period(req.query)).reconciliation;
+    const fields = ['code', 'txid', 'pool', 'output_index', 'zat', 'zec', 'memo', 'height', 'confirmations', 'match', 'status', 'explorer_url'];
+    const rows = [['provider', 'network', 'synced_at', ...fields]];
+    for (const row of rep?.rows ?? []) rows.push([rep.source, rep.network, rep.synced_at, ...fields.map((field) => row[field])]);
+    res.type('text/csv; charset=utf-8').attachment('zecbrew-reconciliation.csv')
+      .send('\uFEFF' + rows.map(row => row.map(csvCell).join(';')).join('\r\n'));
+  });
+
   r.get('/report.csv', books, (req, res) => {
     const rep = cafe.report(period(req.query));
     const rows = [['paid_at', 'code', `total_${rep.fiat}`, 'rate', 'rate_source', 'amount_zec', 'received_zec', 'paid_rate', `fx_diff_${rep.fiat}`, 'late', 'txid']];
