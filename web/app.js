@@ -165,7 +165,7 @@ function renderTabbar() {
   const tabs = tabsForRole();
   const visible = tabs.length > 1 && !state.order;
   $('#workspace').hidden = !state.role || Boolean(state.order);
-  $('#brand').innerHTML = `<img src="/assets/logo.png" alt="" /><b>${esc(state.me.cafe.name)}</b>`;
+  $('#brand').innerHTML = `<img src="/assets/icon-192.png" alt="" /><b>${esc(state.me.cafe.name)}</b>`;
   $('#quick').innerHTML = `
     ${['owner', 'barista'].includes(state.role) ? `<button class="chip guest" data-guest aria-label="Открыть экран гостя">${svg('monitor', 19)}<span class="lbl">Экран гостя</span></button>` : ''}
     <span class="chip net">${state.me.cafe.network === 'main' ? 'Mainnet' : 'Testnet'}</span>`;
@@ -357,7 +357,7 @@ function renderCart() {
       <div class="cell" id="rateCell"></div>
       <button class="cta checkout-wide" data-checkout>Выставить счёт ${svg('arrow', 20)}</button>`
     : `<div class="cart-empty">
-         <div class="gift-stage">${prop('gift_zec', 'gift float')}${star(34)}${star(20)}${star(16)}${prop('zec_coin', 'coin float d2')}</div>
+         <div class="gift-stage">${prop('gift_zec', 'gift')}${star(34)}${star(20)}${star(16)}${prop('zec_coin', 'coin float d2')}</div>
          <b>Заказ пока пуст</b><p>Выберите напиток или десерт в меню</p>
        </div>`}
   `;

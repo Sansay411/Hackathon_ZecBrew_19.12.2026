@@ -5,8 +5,8 @@
 
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 850; font-size: 17px; letter-spacing: -.02em; color: #fff; }
 .brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.brand .logo { width: 44px; height: 44px; flex: none; border-radius: 50%; background: #fff; display: grid; place-items: center; box-shadow: var(--lift-soft); }
-.brand .logo img { width: 32px; height: 32px; }
+.brand .logo { width: 46px; height: 46px; flex: none; border-radius: 15px; overflow: hidden; box-shadow: 0 0 0 2px rgb(255 255 255 / 70%), var(--lift-soft); }
+.brand .logo img { width: 100%; height: 100%; }
 
 /* ---------- Вырез: окно в синюю сцену, напиток выходит над краем ---------- */
 .portal { position: relative; height: 262px; touch-action: pan-y; --frost: #8ec4ff; }

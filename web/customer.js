@@ -103,7 +103,7 @@ setInterval(() => {
 }, 1000);
 
 function brand() {
-  return `<div class="brand"><span class="logo"><img src="/assets/logo.png" alt="" /></span><b>${esc(S.cafe.name)}</b></div>`;
+  return `<div class="brand"><span class="logo"><img src="/assets/icon-192.png" alt="" /></span><b>${esc(S.cafe.name)}</b></div>`;
 }
 
 function renderError(text) {

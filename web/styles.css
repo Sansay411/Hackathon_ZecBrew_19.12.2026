@@ -58,7 +58,7 @@ body.on-invoice { background: var(--stage-2); }
 #workspace { position: relative; z-index: 2; width: var(--rail); gap: 12px; margin: 0 auto; justify-content: space-between; padding: 14px 0 22px; color: #fff; }
 #brand { gap: 10px; min-width: 0; }
 #brand b { font-size: clamp(18px, 2vw, 24px); font-weight: 850; line-height: 1.05; letter-spacing: -.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#brand img { width: 46px; height: 46px; flex: none; padding: 6px; border-radius: 50%; background: #fff; box-shadow: var(--lift-soft); }
+#brand img { width: 48px; height: 48px; flex: none; border-radius: 15px; box-shadow: 0 0 0 2px rgb(255 255 255 / 70%), var(--lift-soft); }
 #quick { gap: 10px; flex: none; }
 .chip { gap: 8px; font-size: 14px; font-weight: 750; white-space: nowrap; }
 .chip.net { height: 44px; padding: 0 16px; border-radius: 999px; background: rgb(255 255 255 / 18%); border: 1px solid rgb(255 255 255 / 35%); color: #fff; }
@@ -79,7 +79,7 @@ body.on-invoice { background: var(--stage-2); }
 #tabbar button.on { color: #fff; background: var(--text); }
 @media (max-width: 549px) {
   :root { --sky-h: 232px; }
-  #brand img { width: 40px; height: 40px; padding: 5px; }
+  #brand img { width: 42px; height: 42px; border-radius: 13px; }
   #brand b { font-size: 18px; }
   .chip.guest { width: 44px; padding: 0; justify-content: center; }
   .chip.guest .lbl { display: none; }
@@ -240,7 +240,8 @@ body.no-tabs .main-button { bottom: calc(var(--safe-b) + 14px); }
   .pos:not(.has-cart) .pos-cart { display: flex; flex-direction: column; min-height: clamp(380px, 58vh, 520px); }
   .cart-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; gap: 6px; text-align: center; }
   .gift-stage { position: relative; width: 100%; height: clamp(180px, 30vh, 270px); margin-bottom: 10px; }
-  .gift-stage .gift { width: min(78%, 250px); left: 50%; top: 50%; translate: -50% -50%; }
+  /* Центрируем через inset+margin: translate занят анимацией покачивания. */
+  .gift-stage .gift { width: min(72%, 240px); inset: 0; margin: auto; }
   .gift-stage .coin { width: 54px; right: 8%; bottom: 4%; }
   .gift-stage svg { position: absolute; }
   .gift-stage svg:nth-of-type(1) { top: 8%; left: 6%; }
