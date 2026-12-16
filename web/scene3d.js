@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { tileMotion } from './3d/presentation.js';
 import { startGallery } from './3d/engine.js';
 import { newCoins, advanceCoins } from './3d/physics.js';
 import {
@@ -154,7 +155,7 @@ function hero(slot, aspect, time, dt, reduce) {
   const transition = smooth(t, 0, .58);
   const dir = Number(host.dataset.direction) || 1;
   const pan = transition < 1 && sequence.previous;
-  stageRoot.clear();
+  if (pan || stageRoot.children.length !== 1 || stageRoot.children[0] !== view.root) stageRoot.clear();
   if (pan) {
     const other = product(sequence.previous, false);
     pose(other, aspect, time, false, -.55 * transition * dir, 0, 1 - .62 * transition, -2 * transition * dir);
@@ -173,7 +174,7 @@ function hero(slot, aspect, time, dt, reduce) {
   const turn = reduce ? 0 : .084 * sin(time * .77) + (pan ? dir * (1 - transition) * .48 : 0);
   pose(view, aspect, time, false, turn, 0, Math.max(.001, zoom), pan ? dir * 2 * (1 - transition) : 0);
   if (rain) view.root.position.y -= .24 * (1 - smooth(t, .41, 1.2));
-  stageRoot.add(view.root);
+  if (view.root.parent !== stageRoot) stageRoot.add(view.root);
   return stageRoot;
 }
 
@@ -186,22 +187,13 @@ function prepare(slot, box, time, dt, reduce) {
   if (slot.stage) return { root: hero(slot, aspect, time, dt, reduce), camera, moving: !reduce };
   const view = product(slot.name, true);
   const selected = slot.button?.matches('.on, .in button, :focus-visible, :hover');
-  if (selected && !slot.on) slot.pressed = time;
-  slot.on = selected;
-  const target = selected ? .19 : 0;
-  slot.turn = THREE.MathUtils.damp(slot.turn || 0, target, 11, dt);
-  const pulse = Math.max(0, Math.min(1, (time - (slot.pressed ?? -10)) / .53));
-  const jump = reduce ? 0 : sin(PI * pulse);
-  const turn = reduce ? 0 : slot.turn + .077 * jump;
+  const { turn, jump, moving } = tileMotion(slot, selected, time, dt, reduce);
   pose(view, aspect, time, true, turn, jump, 1 + .022 * jump);
-  return { root: view.root, camera, moving: pulse < 1 || Math.abs(slot.turn - target) > .001 };
+  return { root: view.root, camera, moving };
 }
 
-// Telegram scrolls its menu asynchronously in the compositor. A shared
-// fixed canvas reading DOM positions per frame cannot follow that scroll
-// exactly, so every cloud art slot keeps its in-flow WebP for its lifetime.
-// The cloud build doesn't load this module; this guard also protects an
-// older HTML shell that still references it. Local showcase remains live.
+// Telegram Cloud uses only its in-flow WebP packshots. The cloud bundle
+// omits this module; keep the guard for clients with an older HTML shell.
 if (!/^app\d+\.tgcloud\.ai$/.test(location.hostname)) {
   try { startGallery(prepare); }
   catch (error) { console.warn('3D недоступно. Используем изображения меню.', error); }
