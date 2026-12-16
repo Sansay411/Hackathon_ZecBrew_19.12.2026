@@ -73,7 +73,7 @@ function mint(small) {
     [.987, .09], [.963, .108], [.91, .108], [.88, .091], [0, .091],
   ].map(([r, y]) => new THREE.Vector2(r, y));
   const blank = new THREE.LatheGeometry(profile, segments).rotateX(Math.PI / 2);
-  const pieces = [[blank, 0xf1a32c]];
+  const pieces = [[blank, 0x242832]];
   const shape = new THREE.Shape([
     [-.421,.464], [-.099,.464], [-.099,.625], [.099,.625], [.099,.464],
     [.421,.464], [.421,.286], [-.125,-.256], [.421,-.256], [.421,-.464],
@@ -86,23 +86,23 @@ function mint(small) {
   });
   for (const side of [0, Math.PI]) {
     // A recessed bronze contour makes the bevel legible even at a grazing angle.
-    pieces.push([mark.clone().scale(1.074, 1.064, .32).translate(0, -.009, .087).rotateY(side), 0x995005]);
-    pieces.push([mark.clone().translate(0, 0, .103).rotateY(side), 0xffdf84]);
-    const rings = [[.941, .036, 0xffd575], [.8, .014, 0xffd360]];
-    if (!small) rings.push([.768, .006, 0xc88617], [.889, .006, 0xb76a0c]);
+    pieces.push([mark.clone().scale(1.074, 1.064, .32).translate(0, -.009, .087).rotateY(side), 0x975320]);
+    pieces.push([mark.clone().translate(0, 0, .103).rotateY(side), 0xffce68]);
+    const rings = [[.951, .03, 0xffd575], [.808, .011, 0xffd360]];
+    if (!small) rings.push([.778, .004, 0xc88617], [.889, .006, 0xb76a0c]);
     for (const [r, thickness, tint] of rings) {
       pieces.push([new THREE.TorusGeometry(r, thickness, small ? 5 : 8, segments)
         .translate(0, 0, .098).rotateY(side), tint]);
     }
     if (!small) {
-      const tick = new THREE.BoxGeometry(.042, .014, .011).translate(.847, 0, .095);
+      const tick = new THREE.BoxGeometry(.044, .014, .018).translate(.854, 0, .097);
       for (let i = 0; i < 88; i++) {
         pieces.push([tick.clone().rotateZ(i * TAU / 88).rotateY(side), 0xffcf55]);
       }
     }
   }
   const reeds = small ? 56 : 116;
-  const rib = new THREE.BoxGeometry(.024, Math.PI / reeds, .152).translate(.988, 0, 0);
+  const rib = new THREE.BoxGeometry(.026, Math.PI / reeds, .172).translate(.988, 0, 0);
   for (let i = 0; i < reeds; i++) {
     pieces.push([rib.clone().rotateZ(i * TAU / reeds), 0xffcb56]);
   }
@@ -136,121 +136,79 @@ function pillow(steps, power = 8) {
   return g;
 }
 
-// A closed, flattened fabric section swept along a twisted spine. The convex
-// crown and rolled selvedge are actual geometry, visible on the reverse too.
-function ribbon(rows, sides, frame, folded = false) {
-  const verts = [], uvs = [], indices = [];
-  const v = new V();
-  const spow = (x, p) => Math.sign(x) * Math.abs(x) ** p;
-  for (let i = 0; i <= rows; i++) {
-    const fraction = i / rows;
-    const { center, across, up, width } = frame(fraction);
-    for (let j = 0; j < sides; j++) {
-      const t = TAU * j / sides;
-      const a = spow(Math.cos(t), .53);
-      const hem = .018 * spow(Math.sin(t), .62);
-      const fold = folded ? .024 * Math.sin(4.5 * a + 8 * fraction) : 0;
-      const lift = hem + .018 * (1 - a * a) + fold;
-      v.copy(center).addScaledVector(across, a * width).addScaledVector(up, lift);
-      verts.push(v.x, v.y, v.z);
-      uvs.push(fraction, .5 + a / 2);
-      if (i < rows) {
-        const p = i * sides + j, q = i * sides + (j + 1) % sides;
-        indices.push(p, q, p + sides, q, q + sides, p + sides);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  g.setIndex(indices);
-  g.computeVertexNormals();
-  return g;
-}
-
-function band(small, lift) {
-  return ribbon(small ? 56 : 112, small ? 12 : 24, t => {
-    const a = t * TAU;
-    const y = Math.cos(a), z = Math.sin(a);
-    const center = new V(0, y, z).divideScalar((y ** 8 + z ** 8) ** .125);
-    const up = new V(0, y ** 7, z ** 7).normalize();
-    center.addScaledVector(up, lift).y += 1;
-    return { center, across: new V(1, 0, 0), up, width: .169 };
-  });
-}
-
-function bowLoop(small, sign) {
-  // The free end rolls back towards the knot. The twist exposes the silk's
-  // underside at the opening, with the cross-section pinched at both ends.
-  const path = new THREE.CatmullRomCurve3([
-    [.035, 2.155, -.05], [.34, 2.42, -.07], [.71, 2.64, -.04],
-    [.95, 2.61, -.015], [1.065, 2.407, .012], [.958, 2.236, .05],
-    [.609, 2.183, .101], [.31, 2.197, .11], [.04, 2.137, .09],
-  ].map(([x, y, z]) => new V(sign * x, y + (sign < 0 ? .08 * x : 0), z - .092 * sign * x)));
-  return ribbon(small ? 36 : 64, small ? 16 : 32, t => {
-    const center = path.getPoint(t), tangent = path.getTangent(t);
-    const across = new V(0, 0, 1).projectOnPlane(tangent).normalize();
-    across.applyAxisAngle(tangent, sign * (.39 + .82 * Math.cos(t * TAU + .21)));
-    const up = new V().crossVectors(tangent, across).normalize();
-    return { center, across, up, width: .091 + .167 * Math.sin(t * Math.PI) ** .69 };
-  }, true);
-}
-
-function crystal(small, purple = false) {
-  return new THREE.MeshPhysicalMaterial({
-    color: purple ? 0x9357ff : 0xf4f5ff, transparent: true, opacity: small ? (purple ? .54 : .17) : .93,
-    roughness: purple ? .12 : .16, metalness: .02, ior: 1.46,
-    transmission: small ? 0 : (purple ? .76 : .965), thickness: purple ? .32 : .17,
-    attenuationColor: new THREE.Color(purple ? 0x9b72ff : 0xeddaff), attenuationDistance: 1.7,
-    clearcoat: 1, clearcoatRoughness: .055, iridescence: small ? 0 : .17,
-    iridescenceIOR: 1.38, iridescenceThicknessMinimum: 160, iridescenceThicknessMaximum: 410,
-    depthWrite: false,
-  });
-}
-
-function present(small, filled) {
+// A deposit safe, not a wrapped present. The brass lock turns once the
+// minted face drops below the top slot. Only the order UI sets "paid".
+function safe(small) {
   const group = new THREE.Group();
-  const glass = crystal(small);
-  mesh(group, 'crystal-shell', pillow(small ? 12 : 28), glass).position.y = 1;
-  const satin = new THREE.MeshPhysicalMaterial({
-    color: 0x7641e6, roughness: .336, sheen: .94,
-    sheenColor: 0xddc9ff, sheenRoughness: .34,
-    metalness: .13, clearcoat: .09, clearcoatRoughness: .24, side: THREE.DoubleSide,
+  group.name = 'vault';
+  const graphite = new THREE.MeshStandardMaterial({ color: 0x252a32, metalness: .26, roughness: .46 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x100f0e, roughness: .61 });
+  const panel = new THREE.MeshStandardMaterial({ color: 0x414754, metalness: .31, roughness: .34 });
+  const brass = new THREE.MeshStandardMaterial({
+    color: 0xeaba76, metalness: .8, roughness: .37, roughnessMap: small ? null : brushedFinish(),
   });
-  mesh(group, 'ribbon', band(small, .023), satin);
-  mesh(group, 'cross-ribbon', band(small, .063).rotateY(Math.PI / 2), satin);
-  const bow = new THREE.Group();
-  bow.name = 'bow';
-  group.add(bow);
-  for (const side of [-1, 1]) mesh(bow, 'loop', bowLoop(small, side), satin);
-  const knot = pillow(small ? 6 : 12, 4).scale(.218, .189, .238);
-  mesh(bow, 'knot', knot, satin).position.set(0, 2.223, .042);
-  if (filled) {
-    // Position faces just behind the crystal so the minting remains visible.
-    const contents = [
-      [-.46, .50, .52, .44, -.18, -.24, -.36], [.468, .52, .51, .43, -.22, -.38, .34],
-      [-.437, 1.298, .48, .38, .37, .47, -.12], [.485, 1.352, .48, .44, -.48, -.21, -.27],
-      [-.43, .37, -.32, .45, 1.12, .07, .4], [.4, .505, -.49, .4, -.62, 1.03, .26],
-      [-.51, 1.15, -.44, .446, -.17, -1.2, -.42], [.474, 1.288, -.475, .43, -.18, 1.16, .3],
-      [-.08, 1.735, -.158, .4, -1.04, -.2, -.72],
-    ];
-    for (const [x, y, z, radius, rx, ry, rz] of contents) {
-      const coin = createCoin({ small: true });
-      coin.position.set(x, y, z);
-      coin.rotation.set(rx, ry, rz);
-      coin.scale.setScalar(radius);
-      group.add(coin);
-    }
+  function block(name, material, x, y, z, w, h, d, steps = 6) {
+    const part = mesh(group, name, pillow(steps, 12), material);
+    part.position.set(x, y, z);
+    part.scale.set(w / 2, h / 2, d / 2);
   }
+  block('body', graphite, 0, 1.063, 0, 2.32, 1.96, 1.7, small ? 12 : 24);
+  block('recess', black, 0, 1.084, .819, 2.09, 1.73, .12, 12);
+  block('door', panel, 0, 1.084, .881, 1.98, 1.63, .146, 12);
+  for (const x of [-.78, .78]) for (const z of [-.53, .53]) {
+    block('rubber-foot', black, x, .104, z, .364, .208, .313);
+  }
+  for (const y of [.643, 1.511]) {
+    block('hinge', graphite, -.992, y, .939, .136, .27, .176);
+    block('pin', brass, -.992, y, .938, .14, .059, .182);
+  }
+  block('inlay', brass, 0, 2.044, 0, 1.48, .039, .332);
+  block('slot', black, 0, 2.063, 0, 1.375, .026, .219);
+  const dial = new THREE.Group();
+  dial.name = 'dial';
+  dial.position.set(-.12, 1.078, .958);
+  group.add(dial);
+  const n = small ? 48 : 92;
+  const surround = mesh(dial, 'collar', new THREE.CylinderGeometry(.642, .669, .104, n), graphite);
+  surround.rotation.x = Math.PI / 2;
+  surround.position.z = .035;
+  mesh(dial, 'knurl', new THREE.TorusGeometry(.594, .023, 8, n), brass).position.z = .083;
+  const index = new THREE.InstancedMesh(new THREE.BoxGeometry(.047, .013, .009), brass, 36);
+  const step = new THREE.Object3D();
+  for (let i = 0; i < index.count; i++) {
+    const a = i * TAU / index.count;
+    step.rotation.z = a;
+    step.position.set(.526 * Math.cos(a), .526 * Math.sin(a), .089);
+    step.scale.x = i % 3 ? .53 : 1;
+    step.updateMatrix();
+    index.setMatrixAt(i, step.matrix);
+  }
+  dial.add(index);
+  const face = createCoin({ small });
+  face.scale.setScalar(.461);
+  face.position.z = .143;
+  dial.add(face);
+  block('handle', brass, .767, 1.076, 1.024, .121, .68, .179);
+  block('indicator-rim', graphite, .706, 1.659, .958, .34, .286, .044);
+  const tick = new THREE.CurvePath();
+  tick.add(new THREE.LineCurve3(new V(-.095, -.003, 0), new V(-.021, -.07, 0)));
+  tick.add(new THREE.LineCurve3(new V(-.021, -.07, 0), new V(.095, .069, 0)));
+  const lamp = mesh(group, 'indicator', new THREE.TubeGeometry(tick, 16, .022, 8),
+    new THREE.MeshStandardMaterial({ color: 0x95ecb7, emissive: 0x53976d, roughness: .39 }));
+  lamp.position.set(.706, 1.659, .99);
   return group;
 }
 
-/** A two-unit gift box, centred on the floor. The bow is independently movable. */
-export function createGift({ small = false, filled = true } = {}) {
-  const group = instance('gift-' + small + '-' + filled, () => present(small, filled));
-  group.userData.lid = group.getObjectByName('bow');
+export function createVault({ small = false, filled = true } = {}) {
+  const group = instance('vault-' + small, () => safe(small));
+  group.userData.lid = group.getObjectByName('dial');
+  group.userData.light = group.getObjectByName('indicator');
+  group.userData.light.visible = filled;
   return group;
 }
+
+// Existing model callers keep their transform and lid API.
+export const createGift = createVault;
 
 function shield(small) {
   const group = new THREE.Group();
@@ -264,16 +222,16 @@ function shield(small) {
     depth: .21, curveSegments: small ? 8 : 20, bevelSize: .084, bevelThickness: .095,
     bevelSegments: small ? 3 : 7,
   }).translate(0, 0, -.125);
-  mesh(group, 'amethyst', shell, crystal(small, true));
+  mesh(group, 'enamel', shell, new THREE.MeshStandardMaterial({
+    color: 0x242b37, roughness: .32, metalness: .19,
+  }));
   const ring = new THREE.CatmullRomCurve3(outline.getPoints(18).slice(0, -1)
     .map(p => new V(p.x, p.y, .178)), true);
-  const frame = new THREE.MeshPhysicalMaterial({
-    color: 0xc0acff, metalness: .71, roughness: .18, clearcoat: .87, iridescence: .64,
-  });
+  const frame = new THREE.MeshStandardMaterial({ color: 0xebb266, metalness: .79, roughness: .29 });
   mesh(group, 'bezel', new THREE.TubeGeometry(ring, small ? 72 : 144, .031, 8, true), frame);
   const coin = createCoin({ small });
   coin.scale.setScalar(.637);
-  coin.position.set(0, .116, .026);
+  coin.position.set(0, .116, .232);
   group.add(coin);
   for (const part of group.children) part.position.y += 1.18;
   return group;

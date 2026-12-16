@@ -1,0 +1,138 @@
+/* Product stage: one light field rather than a second card around the render.
+   Only the inner product area scrolls. A stable, native-sized WebP remains in
+   document flow; no scroll observers, WebGL overlays, or continuous animation. */
+.zb-cloud #drink.product-v11 {
+  --product-paper: #f5f5f7;
+  --product-ink: #191b20;
+  --product-muted: #565a63;
+  --product-edge: clamp(14px, 4.65vw, 32px);
+  --product-left: max(var(--product-edge), var(--zb-inset-left, 0px), env(safe-area-inset-left, 0px));
+  --product-right: max(var(--product-edge), var(--zb-inset-right, 0px), env(safe-area-inset-right, 0px));
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0; border-radius: 0;
+  width: 100%; max-width: none; height: 100vh; height: 100dvh; max-height: none;
+  overflow: hidden; overscroll-behavior: none; box-shadow: none;
+  background: var(--product-paper); color: var(--product-ink);
+  font-family: var(--font, system-ui), sans-serif;
+}
+.zb-cloud #drink.product-v11::backdrop { background: var(--product-paper); }
+.zb-cloud .product-v11 .drink-sheet {
+  position: relative; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  width: min(100%, 980px); height: 100%; min-height: 0; margin: 0 auto;
+  padding-top: var(--safe-t, 0px);
+}
+.product-v11 .drink-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 54px; padding: 5px var(--product-right) 5px var(--product-left);
+}
+.product-v11 .drink-meta {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 9px;
+  color: var(--product-muted); font-size: 14px; font-weight: 560; letter-spacing: -.015em;
+}
+.product-v11 .drink-meta .drink-in-cart {
+  padding-left: 9px; border-left: 1px solid #cbccd1; font-weight: 480;
+}
+.zb-cloud .product-v11 .drink-close {
+  position: static; width: 44px; height: 44px; z-index: auto;
+  display: grid; place-items: center; flex: none;
+  border-radius: 50%; color: var(--product-ink); background: white;
+  box-shadow: 0 2px 6px #191b2008;
+}
+.product-v11 .drink-main {
+  display: grid; grid-template-rows: minmax(145px, 1fr) auto; min-height: 0;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 var(--product-right) 0 var(--product-left); scrollbar-width: thin;
+}
+.zb-cloud .product-v11 .drink-image {
+  position: relative; display: grid; place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0; height: auto; width: 100%; overflow: visible;
+  background: none;
+}
+.product-v11 .drink-render {
+  position: absolute; inset: 2% 0 5%; display: grid; place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.zb-cloud .product-v11 .drink-image .drink-render img {
+  display: block; width: 100%; height: 100%; min-height: 0; max-width: 555px;
+  object-fit: contain; transform: none; filter: drop-shadow(0 11px 10px rgb(34 31 30 / 9%));
+}
+.product-v11 .drink-render.custom svg { width: 58px; height: 58px; color: var(--product-ink); }
+.zb-cloud .product-v11 .drink-info { padding: clamp(12px, 4.4vw, 27px) 2px 4px; }
+.product-v11 #drink-name {
+  color: var(--product-ink); font-family: var(--display, inherit);
+  font-size: clamp(29px, 8.6vw, 48px);
+  font-weight: 660; line-height: 1.075; letter-spacing: -.046em; overflow-wrap: anywhere;
+}
+.zb-cloud .product-v11 .drink-info p {
+  max-width: 40ch; color: var(--product-muted); font-size: clamp(14px, 4.15vw, 18px);
+  font-weight: 450; letter-spacing: -.012em; line-height: 1.4; margin: 8px 0 0;
+}
+.zb-cloud .product-v11 .drink-actions {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: stretch;
+  min-width: 0; gap: clamp(8px, 2.5vw, 14px); margin: 0;
+  padding: clamp(12px, 4vw, 24px) var(--product-right) calc(12px + var(--safe-b, 0px)) var(--product-left);
+  background: var(--product-paper);
+}
+.zb-cloud .product-v11 .drink-actions .stepper {
+  display: grid; align-items: center; grid-template-columns: 44px minmax(23px, auto) 44px;
+  padding-inline: 3px; min-height: 52px; border-radius: 99px;
+  background: white; color: var(--product-ink); box-shadow: 0 2px 6px #191b2008;
+}
+.zb-cloud .product-v11 .drink-actions .stepper button {
+  display: grid; place-items: center; width: 44px; min-height: 44px; border-radius: 50%;
+  color: var(--product-ink); padding: 0;
+}
+.zb-cloud .product-v11 .drink-actions .stepper button:disabled { opacity: .38; }
+.product-v11 .drink-actions output {
+  min-width: 23px; align-self: center; text-align: center;
+  font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.zb-cloud .product-v11 .drink-actions [data-detail-submit] {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between;
+  gap: 0 6px; min-height: 52px; border: 0; padding: 8px clamp(13px, 4vw, 22px); border-radius: 99px;
+  color: white; background: var(--product-ink);
+  font-size: clamp(14px, 4vw, 17px); font-weight: 560; letter-spacing: -.015em;
+}
+.zb-cloud .product-v11 .drink-actions [data-detail-submit]:disabled { background: #e0e0e4; color: #52545b; opacity: 1; }
+.zb-cloud .product-v11 .drink-actions [data-detail-submit] b {
+  font-size: inherit; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.zb-cloud .product-v11 :is(button,.cta):focus-visible { outline: 2px solid var(--product-ink); outline-offset: -3px; }
+.zb-cloud .product-v11 .drink-actions [data-detail-submit]:focus-visible { outline-color: white; outline-offset: -4px; }
+@media (hover: hover) {
+  .zb-cloud .product-v11 .drink-actions [data-detail-submit]:not(:disabled):hover { background: #31343a; }
+  .zb-cloud .product-v11 :is(.drink-close,[data-pick]):not(:disabled):hover { background: #e7e7ea; }
+}
+@media (max-width: 350px) {
+  .zb-cloud .product-v11 .drink-actions .stepper { padding-inline: 0; }
+  .zb-cloud .product-v11 .drink-actions [data-detail-submit] { padding-inline: 12px; font-size: 13px; }
+  .product-v11 .drink-meta { font-size: 13px; }
+}
+@media (min-width: 560px) {
+  .product-v11 .drink-main {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+    grid-template-rows: minmax(140px, 1fr); align-items: center; gap: clamp(12px, 4vw, 44px);
+  }
+  .zb-cloud .product-v11 .drink-main .drink-image { align-self: stretch; }
+  .zb-cloud .product-v11 .drink-info { padding: 5px; }
+  .product-v11 #drink-name { font-size: clamp(30px, 4.8vw, 48px); }
+  .zb-cloud .product-v11 .drink-actions { justify-content: center; grid-template-columns: auto minmax(218px, 315px); }
+}
+@media (max-height: 416px) and (min-width: 560px) {
+  .zb-cloud .product-v11 .drink-actions { padding-top: 6px; padding-bottom: calc(6px + var(--safe-b, 0px)); }
+  .product-v11 .drink-bar { min-height: 48px; padding-block: 2px; }
+}
+/* One composited entrance. No perpetual animation or transform-based scrolling. */
+@media (prefers-reduced-motion: no-preference) {
+  .product-v11[open] .drink-render { animation: zb-product-in 215ms cubic-bezier(.22,.74,.3,1); }
+  .zb-cloud .product-v11 [data-pick] { transition: background-color 140ms ease; }
+  .zb-cloud .product-v11 [data-pick]:not(:disabled):active { background-color: #e4e5e9; }
+  .zb-cloud .product-v11 [data-detail-submit]:not(:disabled):active { transform: scale(.978); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zb-cloud .product-v11 [data-detail-submit]:active { transform: none; }
+}
+@keyframes zb-product-in {
+  from { opacity: .35; transform: translateY(5px) scale(.978); }
+  to { opacity: 1; transform: none; }
+}

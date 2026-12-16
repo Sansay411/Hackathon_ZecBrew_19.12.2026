@@ -1,4 +1,4 @@
-// World units match the gift. Staggered release and fixed substeps keep fast
+// World units match the vault. Staggered release and fixed substeps keep fast
 // coins inside the box when the GPU drops frames during shader warm-up.
 export function newCoins(count = 10) {
   return Array.from({ length: count }, (_, i) => ({

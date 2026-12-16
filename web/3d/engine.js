@@ -1,59 +1,23 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from '/vendor/three/jsm/environments/RoomEnvironment.js';
-import { EffectComposer } from '/vendor/three/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from '/vendor/three/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from '/vendor/three/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from '/vendor/three/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from '/vendor/three/jsm/postprocessing/OutputPass.js';
-import { FXAAShader } from '/vendor/three/jsm/shaders/FXAAShader.js';
-
+// A warm key, narrow bounce and a lower, cooler sky leave the clay's
+// shadow side intact. Keep reflections on the tableware, not the UI.
 function lighting(renderer) {
   const scene = new THREE.Scene();
   const room = new RoomEnvironment();
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const env = pmrem.fromScene(room, .035, .1, 100, { size: 128 });
+  const env = pmrem.fromScene(room, .055, .1, 100, { size: 128 });
   room.dispose();
   pmrem.dispose();
   scene.environment = env.texture;
-  scene.environmentIntensity = .86;
-  scene.environmentRotation.y = -.67;
-  const key = new THREE.DirectionalLight(0xfff1db, 1.9);
-  const edge = new THREE.DirectionalLight(0xe2f2ff, 2.2);
-  key.position.set(-4, 6, 4);
-  edge.position.set(3, 3, -4);
-  scene.add(key, edge, new THREE.HemisphereLight(0xffffff, 0xb5aacf, .48));
+  scene.environmentIntensity = .42;
+  scene.environmentRotation.y = -.94;
+  const key = new THREE.DirectionalLight(0xfff1dc, 2.03);
+  const edge = new THREE.DirectionalLight(0xffe9c6, 1.25);
+  key.position.set(-5.8, 5.4, 3.3);
+  edge.position.set(4.2, 2.6, -4.5);
+  scene.add(key, edge, new THREE.HemisphereLight(0xe4eeff, 0x967352, .43));
   return scene;
-}
-
-// Postprocess only the large cutout. The last pass writes directly into its
-// viewport. Preserving the scene alpha avoids a black rectangle on white UI.
-function effects(renderer, scene, camera) {
-  const buffer = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType });
-  const composer = new EffectComposer(renderer, buffer);
-  composer.setPixelRatio(1);
-  const render = new RenderPass(scene, camera);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(16, 16), .105, .25, 1.12);
-  Object.assign(bloom.blendMaterial, {
-    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-  });
-  const fxaa = new ShaderPass(FXAAShader);
-  composer.addPass(render);
-  composer.addPass(bloom);
-  composer.addPass(new OutputPass());
-  composer.addPass(fxaa);
-  let w, h;
-  return (view, width, height, dt) => {
-    render.camera = view;
-    if (w !== width || h !== height) {
-      w = width;
-      h = height;
-      composer.setSize(w, h);
-      bloom.setSize(Math.ceil(w * .5), Math.ceil(h * .5));
-      fxaa.uniforms.resolution.value.set(1 / w, 1 / h);
-    }
-    composer.render(dt);
-  };
 }
 
 function clipAncestors(host) {
@@ -68,6 +32,11 @@ function clipAncestors(host) {
 function region(slot, width, height) {
   const box = slot.host.getBoundingClientRect();
   if (box.width < 2 || box.height < 2) return;
+  // Small receipt icons stay on the prerendered version of this model.
+  if (!slot.stage && box.width < 54) {
+    slot.host.classList.remove('rendered');
+    return;
+  }
   let x = Math.max(0, box.left), x2 = Math.min(width, box.right);
   let y = Math.max(0, box.top), y2 = Math.min(height, box.bottom);
   for (const el of slot.clips) {
@@ -82,16 +51,15 @@ function region(slot, width, height) {
 
 export function startGallery(prepare) {
   const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'high-performance' });
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'default' });
   if (!gl) return;
   const renderer = new THREE.WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true });
   renderer.autoClear = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
-  renderer.transmissionResolutionScale = .7;
-  const studio = lighting(renderer);
-  // Пост-обработка на части GPU отдаёт непрозрачный кадр: белый прямоугольник поверх UI. Рисуем напрямую.
-  const canCompose = false;
+  renderer.toneMappingExposure = .92;
+  // Transparent canvas, no postprocessing or transmission render target.
+  // Context restoration also needs a fresh prefiltered environment texture.
+  let studio = lighting(renderer);
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   canvas.className = 'gallery-3d';
   canvas.setAttribute('aria-hidden', 'true');
@@ -101,19 +69,22 @@ export function startGallery(prepare) {
   style.textContent = '[data-model].rendered > img { visibility:hidden }';
   document.head.append(style);
 
-  let slots = [], current, post, frame, prev, clock = 0, width, height, dpr;
+  let slots = [], current, frame, prev, clock = 0, width, height, dpr;
   let dirty = true, paused = false, budget = 1, slow = 0;
   const observe = new ResizeObserver(wake);
   const active = new WeakMap();
+  const known = new WeakMap();
   function collect() {
     observe.disconnect();
     slots = [];
     for (const host of document.querySelectorAll('[data-model]')) {
       const button = host.closest('button');
-      const slot = { host, button, clips: clipAncestors(host), name: host.dataset.model, stage: host.dataset.stage };
+      observe.observe(host);
+      const slot = known.get(host) || { host };
+      Object.assign(slot, { button, clips: clipAncestors(host), name: host.dataset.model, stage: host.dataset.stage });
+      known.set(host, slot);
       if (button) active.set(button, slot);
       slots.push(slot);
-      observe.observe(host);
     }
     dirty = false;
   }
@@ -123,10 +94,15 @@ export function startGallery(prepare) {
   function refresh() { dirty = true; wake(); }
   const observer = new MutationObserver(refresh);
   observer.observe(document.getElementById('app'), {
-    childList: true, subtree: true, attributes: true, attributeFilter: ['data-model', 'data-stage'],
+    childList: true, subtree: true, attributes: true, attributeFilter: ['data-model', 'data-stage', 'data-order', 'data-direction', 'hidden'],
   });
   for (const event of ['resize', 'scroll', 'transitionend', 'animationend']) {
     window.addEventListener(event, wake, { passive: true, capture: true });
+  }
+  // The menu sleeps between gestures. Hover/focus and selection changes
+  // wake only the short, damped turn, not a perpetual animation loop.
+  for (const event of ['pointerover', 'pointerout', 'focusin', 'focusout', 'click']) {
+    document.addEventListener(event, wake, { passive: true, capture: true });
   }
   motion.addEventListener('change', wake);
   document.addEventListener('visibilitychange', () => {
@@ -134,7 +110,7 @@ export function startGallery(prepare) {
     else wake();
   });
   document.addEventListener('pointerdown', e => {
-    const slot = active.get(e.target.closest('button'));
+    const slot = active.get(e.target.closest?.('button'));
     if (slot) { slot.pressed = clock; wake(); }
   });
   function fallback() {
@@ -144,6 +120,10 @@ export function startGallery(prepare) {
   }
   canvas.addEventListener('webglcontextlost', fallback);
   canvas.addEventListener('webglcontextrestored', () => {
+    // Lost-context objects are already invalidated by the browser. Never
+    // issue deletes against the replacement context for those old handles.
+    studio = lighting(renderer);
+    current = undefined;
     paused = canvas.hidden = false;
     prev = undefined;
     refresh();
@@ -184,15 +164,9 @@ export function startGallery(prepare) {
         }
         renderer.setViewport(box.left, height - box.bottom, box.width, box.height);
         renderer.setScissor(x, height - y2, x2 - x, y2 - y);
-        if (slot.stage && canCompose) {
-          post ??= effects(renderer, studio, view.camera);
-          const ratio = Math.min(dpr * 1.12, 850 / Math.max(box.width, box.height));
-          post(view.camera, Math.round(box.width * ratio), Math.round(box.height * ratio), dt);
-        } else {
-          renderer.render(studio, view.camera);
-        }
+        renderer.render(studio, view.camera);
         slot.host.classList.add('rendered');
-        animate = true;
+        animate ||= view.moving;
       }
     } catch (error) {
       console.warn('Не удалось отрисовать витрину', error);

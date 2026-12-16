@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="490" height="100" viewBox="0 0 490 100" role="img" aria-labelledby="brand-title">
+  <title id="brand-title">ZecBrew</title>
+  <!-- A bean in two roasts; its crease draws the Z. -->
+  <g>
+    <circle cx="50" cy="50" r="49" fill="#161514"/>
+    <path fill="#FFB544" d="M19 72C6 56 21 28 42 18C55 12 69 13 76 21C69 29 59 34 48 34H31L27 44H53Q31 57 19 72Z"/>
+    <path fill="#FFF3D8" transform="rotate(180 50 50)" d="M19 72C6 56 21 28 42 18C55 12 69 13 76 21C69 29 59 34 48 34H31L27 44H53Q31 57 19 72Z"/>
+  </g>
+  <g transform="translate(115)" fill="#161514" fill-rule="evenodd">
+    <path transform="translate(0)" d="M3 18H54V28L18 71H55L51 82H1V72L37 29H0Z"/>
+    <path transform="translate(57)" d="M46.8 62H12C13 69 17 73 25 73C30 73 34 71 36 68L45 72C41 79 34 83 24 83C10 83 0 73 0 58.5S10 34 24 34C38 34 47 44 47 58Q47 60 46.8 62ZM12 54H35C34 47 30 44 24 44C17 44 13 47 12 54Z"/>
+    <path transform="translate(108)" d="M45 48L35 52C33 47 29 45 24 45C17 45 12 50 12 58.5S17 72 24 72C29 72 33 70 35 65L45 69C42 78 34 83 24 83C10 83 0 73 0 58.5S10 34 24 34C34 34 42 39 45 48Z"/>
+    <path transform="translate(161)" d="M0 18H27C41 18 49 25 49 35C49 41 46 46 41 49C48 51 52 56 52 64C52 75 44 82 29 82H0ZM13 29V44H26C33 44 36 41 36 36C36 32 33 29 26 29ZM13 55V71H28C35 71 39 68 39 63C39 58 35 55 28 55Z"/>
+    <path transform="translate(220)" d="M0 35H12V43C15 37 22 34 30 34V46H27C17 46 12.5 51 12.5 62V82H0Z"/>
+    <path transform="translate(252)" d="M46.8 62H12C13 69 17 73 25 73C30 73 34 71 36 68L45 72C41 79 34 83 24 83C10 83 0 73 0 58.5S10 34 24 34C38 34 47 44 47 58Q47 60 46.8 62ZM12 54H35C34 47 30 44 24 44C17 44 13 47 12 54Z"/>
+    <path transform="translate(302)" d="M0 35H13L21 66L30 35H41L50 66L58 35H71L56.5 82H44L35.5 53L27 82H14.5Z"/>
+  </g>
+</svg>

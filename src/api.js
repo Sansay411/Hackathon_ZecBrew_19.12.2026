@@ -4,6 +4,7 @@ import { authMiddleware, requireRole } from './auth.js';
 import { HttpError } from './errors.js';
 import { formatZec } from './zcash/zip321.js';
 import { mountDisplayStaff } from './display.js';
+import { simulateDemoOrder } from './services/simulation.js';
 
 const startOfDay = () => {
   const d = new Date();
@@ -79,14 +80,9 @@ export function createApi({ cafe, config, watcher, rates }) {
   r.post('/orders/:id/simulate', staff, async (req, res) => {
     if (config.zcash.provider !== 'mock') throw new HttpError(404, 'Доступно только в режиме mock');
     const order = cafe.getOrder(req.params.id);
-    if (!order) throw new HttpError(404, 'Заказ не найден');
-    const kind = req.body?.kind || 'full';
-    const left = order.remaining_zat || order.amount_zat;
-    const zat = { full: left, under: Math.floor(left / 2 / 1000) * 1000 || 1000, over: left + 50_000, nomemo: left }[kind];
-    if (!zat) throw new HttpError(400, 'kind: full | under | over | nomemo');
-    watcher.provider.pay({ zat, memo: kind === 'nomemo' ? '' : order.memo });
-    await watcher.tick();
-    res.json(await withQr(cafe.getOrder(order.id)));
+    if (!order || (req.role === 'barista' && order.created_at < startOfDay())) throw new HttpError(404, 'Заказ не найден');
+    const updated = await simulateDemoOrder({ cafe, watcher, id: order.id, kind: req.body?.kind ?? 'full' });
+    res.json(await withQr(updated));
   });
 
   // ----- Курс: что сейчас покажет новый счёт -----

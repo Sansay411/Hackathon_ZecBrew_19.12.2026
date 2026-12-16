@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { crema, grain, layers, random, sleeve } from './drink-maps.js';
+import { clay, crema, grain, layers, random, sleeve } from './drink-maps.js';
 
 const tau = 2 * Math.PI;
 const { sin, cos, pow } = Math;
@@ -15,11 +15,13 @@ function finish(key, color, roughness, properties) {
   return materials.get(key);
 }
 function glaze(color, shaded = false) {
-  return finish('glaze-' + color + shaded, color, .19, {
-    clearcoat: .75, clearcoatRoughness: .12, vertexColors: shaded,
+  return finish('glaze-' + color + shaded, color, .28, {
+    clearcoat: .4, clearcoatRoughness: .19, vertexColors: shaded,
+    map: clay(), bumpMap: grain(), bumpScale: .0013,
   });
 }
-const gold = () => finish('gold', 0xffbb48, .2, { metalness: .95, clearcoat: .28 });
+const gold = () => finish('gold', 0xc8bcac, .23, { metalness: .88, clearcoat: .09 });
+const bisque = () => finish('foot', 0xae7651, .79, { bumpMap: grain(), bumpScale: .006 });
 const porcelain = () => glaze(0xfff6e7);
 
 function add(parent, geometry, material, name = '') {
@@ -45,6 +47,9 @@ function lathe(parent, profile, mat, n, name, sculpt) {
     for (let i = 0; i < p.count; i++) {
       const row = i % profile.length;
       const [r, y, shade = 1] = profile[row];
+      // The stamped band lives on a tall uninterrupted wall, not the
+      // tightly spaced fillet rings. Keep the bean mark true to its UVs.
+      if (name === 'sleeve') geo.attributes.uv.setY(i, (y - profile[0][1]) / (profile[profile.length - 1][1] - profile[0][1]));
       if (sculpt) {
         const a = Math.floor(i / profile.length) * tau / n - Math.PI;
         const d = r + sculpt(a, row, y);
@@ -125,9 +130,9 @@ function foamCap(root, kind, radius, small) {
   });
   const { position: p, uv } = geo.attributes;
   for (let i = 0; i < p.count; i++) uv.setXY(i, .5 + .5 * p.getX(i) / radius, .5 - .5 * p.getZ(i) / radius);
-  const mat = finish('foam-' + kind, 0xffffff, dark ? .32 : .64, {
+  const mat = finish('foam-' + kind, 0xffffff, dark ? .43 : .75, {
     map: crema(kind), bumpMap: grain(), bumpScale: dark ? .0015 : .0035,
-    clearcoat: dark ? .25 : .08, clearcoatRoughness: .33,
+    clearcoat: dark ? .13 : .03, clearcoatRoughness: .36,
   });
   add(foam, geo, mat, 'meniscus');
   if (!small) {
@@ -159,7 +164,7 @@ function handle(group, r, h, base, mat, small, wide) {
   const curve = new THREE.CatmullRomCurve3(points);
   const geo = surface(small ? 10 : 20, small ? 27 : 50, (a, t) => {
     const p = curve.getPoint(t), tangent = curve.getTangent(t);
-    const d = .079 + .035 * pow(Math.abs(t * 2 - 1), 5);
+    const d = .09 + .041 * pow(Math.abs(t * 2 - 1), 5);
     return p.add(new V(sin(a) * tangent.y * d, -sin(a) * tangent.x * d, cos(a) * d * 1.21));
   });
   add(group, geo, mat, 'handle').rotation.y = -.18;
@@ -171,12 +176,11 @@ function saucer(group, r, foot, color, small, spoon) {
     [0, .033], [.4, .033], [.43, .006], [.46, 0], [.51, 0], [.54, .037],
     [r * .73, .085], [r * .9, .153], [r - .04, .214], [r, .238],
     [r, .257], [r - .021, .27], [r - .043, .269], [r * .89, .22],
-    [r * .74, .16], [foot + .15, .128, .98], [foot + .073, .127, .82],
-    [foot + .05, .11, .52], [foot, .105, .32], [0, .105, .28],
+    [r * .74, .16, .88], [foot + .3, .14, .67], [foot + .15, .128, .44], [foot + .073, .127, .25],
+    [foot + .05, .11, .21], [foot, .105, .15], [0, .105, .13],
   ];
   lathe(group, profile, glaze(color, true), n, 'saucer');
-  ring(group, r - .018, .263, .012, gold(), n);
-  if (!small) ring(group, r * .88, .217, .005, gold(), n);
+  ring(group, r - .018, .263, .009, gold(), n);
   if (spoon) {
     const tool = createSpoon();
     tool.name = 'teaspoon';
@@ -189,19 +193,19 @@ function saucer(group, r, foot, color, small, spoon) {
 
 const cups = {
   // radius, height, foot radius, glazed shell, saucer diameter / 2
-  espresso:   { r: .694, h: 1.034, foot: .397, color: 0x172e76, plate: 1.201, level: .831 },
-  americano:  { r: .782, h: 1.458, foot: .552, color: 0x208884, plate: 0, level: .893 },
-  cappuccino: { r: 1.012, h: 1.139, foot: .522, color: 0x719ff3, plate: 1.469, level: .955 },
-  flatwhite:  { r: .936, h: .985, foot: .498, color: 0xffebe0, plate: 1.339, level: .952 },
-  cocoa:      { r: .857, h: 1.43, foot: .624, color: 0xb2193a, plate: 0, level: .937 },
+  espresso:   { r: .694, h: 1.034, foot: .397, color: 0x24262d, plate: 1.201, level: .831 },
+  americano:  { r: .782, h: 1.458, foot: .552, color: 0xa88c77, plate: 0, level: .893 },
+  cappuccino: { r: 1.012, h: 1.139, foot: .522, color: 0x3c4651, plate: 1.469, level: .955 },
+  flatwhite:  { r: .936, h: .985, foot: .498, color: 0xf6f2ec, plate: 1.339, level: .952 },
+  cocoa:      { r: .857, h: 1.43, foot: .624, color: 0x80483b, plate: 0, level: .937 },
 };
 function ceramic(group, kind, small) {
   const { r, h, foot, color, plate, level } = cups[kind];
   const wide = kind === 'cappuccino' || kind === 'flatwhite';
   const base = plate ? .105 : 0;
-  const flutes = kind === 'cappuccino' || kind === 'americano';
-  const n = flutes ? (small ? 96 : 160) : (small ? 52 : 104);
-  if (plate) saucer(group, plate, foot, kind === 'flatwhite' ? 0xc9b6ed : 0xfff6eb, small, wide);
+  const flutes = kind === 'cappuccino' || kind === 'americano' || kind === 'cocoa';
+  const n = flutes ? (small ? 96 : 240) : (small ? 52 : 104);
+  if (plate) saucer(group, plate, foot, kind === 'flatwhite' ? 0x343941 : 0xf9f6f1, small, wide);
   const body = add(group, null, null, 'cup');
   body.position.y = base;
   const contour = wide
@@ -215,16 +219,21 @@ function ceramic(group, kind, small) {
     ...contour.map(([d, v]) => [d * r, v * h, .72 + .28 * Math.min(1, 3 * v)]),
     [r, h - .056], [r - .005, h - .021], [r - .014, h - .009], [r - .029, h],
   ];
-  lathe(body, profile, glaze(color, true), n, 'glaze', flutes ? (a, i, y) =>
-    i >= 6 && i <= 12 ? .012 * (1 + cos(a * 32)) * sin(Math.PI * y / (.89 * h)) : 0 : null);
+  const shell = lathe(body, profile, glaze(color, true), n, 'glaze', flutes ? (a, i, y) =>
+    i >= 6 && i <= 12 ? (kind === 'americano' ? .016 : .011) * (1 + cos(a * (kind === 'cocoa' ? 16 : 30))) * sin(Math.PI * y / (.89 * h)) : 0 : null);
+  if (kind === 'espresso' && typeof document !== 'undefined') {
+    shell.material = finish('espresso-stamped', 0xffffff, .39, {
+      vertexColors: true, map: clay(true), clearcoat: .18, clearcoatRoughness: .29,
+    });
+  }
   const inside = [
     [r - .029, h], [r - .052, h - .003], [r - .071, h - .023], [r - .08, h - .055],
     ...contour.slice().reverse().map(([d, v]) => [r * d - .08, .079 + v * (h - .11), .8 * v + .2]),
     [foot * .8, .118, .35], [0, .118, .35],
   ];
   lathe(body, inside, glaze(0xfff7e4, true), n, 'porcelain');
-  ring(body, r - .029, h - .007, .014, gold(), n);
-  ring(body, foot + .01, .037, .011, gold(), n);
+  ring(body, r - .029, h - .007, .011, gold(), n);
+  ring(body, foot + .005, .035, .025, bisque(), n);
   handle(body, r, h, 0, glaze(color), small, wide);
   // Follow the inner wall as the barista pours the drink.
   const section = inside.slice().reverse();
@@ -237,7 +246,7 @@ function ceramic(group, kind, small) {
 
 function glass(group, matcha, small) {
   const h = matcha ? 1.79 : 2.268, foot = matcha ? .751 : .596, rim = matcha ? .849 : .829;
-  const n = small ? 72 : 120;
+  const n = small ? 96 : 216;
   const floor = .153, top = h - .112;
   const profile = [
     [0, .049], [foot - .167, .046], [foot - .112, .039], [foot - .084, .006], [foot - .062, 0],
@@ -247,20 +256,42 @@ function glass(group, matcha, small) {
     [rim - .052, h - .027], [foot - .042, floor + .076], [foot - .058, floor + .03],
     [foot - .088, floor + .009], [foot - .132, floor], [0, floor],
   ];
-  const crystal = finish('crystal-' + small, 0xe5f6ff, .065, {
-    transparent: true, opacity: small ? .14 : .34, depthWrite: false,
-    transmission: small ? 0 : .87, thickness: .062, ior: 1.46,
-    specularIntensity: 1, clearcoat: 1, clearcoatRoughness: .063,
-    side: THREE.DoubleSide, envMapIntensity: 1.4,
+  // Thin, polished rim. Use Fresnel specular without refracting the
+  // entire shared UI framebuffer for each drink in a menu.
+  const crystal = finish('crystal-' + small, 0xf1ebe1, .14, {
+    transparent: true, opacity: .075, depthWrite: false,
+    ior: 1.47, specularIntensity: 1, clearcoat: .56, clearcoatRoughness: .15,
+    side: THREE.DoubleSide, envMapIntensity: 1.2,
   });
   const fluting = (a, i) => i >= 7 && i <= 10 ? (.5 + .5 * cos(24 * a)) * (i === 10 ? .008 : .018) : 0;
-  lathe(group, profile, crystal, n, 'glass', matcha ? fluting : null);
-  const highlight = finish('cut glass', 0xc6e0ef, .083, {
-    metalness: .52, transparent: true, opacity: .64, depthWrite: false, clearcoat: 1,
+  lathe(group, profile, crystal, n, 'glass', matcha ? fluting : ((a, i) => i >= 7 && i <= 10 ? .0038 * (1 + cos(a * 36)) : 0));
+  const highlight = finish('cut glass', 0xe3dccf, .165, {
+    metalness: .45, transparent: true, opacity: .79, depthWrite: false, clearcoat: .58,
   });
   ring(group, rim - .026, h - .019, .021, highlight, n);
   ring(group, foot - .04, .027, .022, highlight, n);
   ring(group, foot - .034, floor - .022, .012, highlight, n);
+  // Long studio reflections anchor the milk inside the glass, especially
+  // on low-power WebViews without a transmission pass. The bands taper
+  // with the wall and fade toward the thick base and the polished lip.
+  const strip = surface(n, 18, (a, t) => {
+    const r = mix(foot + .014, rim + .002, t) + (matcha ? .015 : 0);
+    return new V(r * sin(a), mix(floor, h - .045, t), r * cos(a));
+  });
+  const { uv } = strip.attributes;
+  const colors = [];
+  for (let i = 0; i < uv.count; i++) {
+    const a = uv.getX(i) * tau, t = uv.getY(i);
+    const falloff = sin(t * Math.PI) ** .56;
+    const softbox = (center, span) => Math.exp(-(((a - center) / span) ** 4));
+    const shine = softbox(5.24, .17) * .21 + softbox(5.5, .036) * .28
+      + softbox(1.02, .051) * .25 + softbox(1.22, .093) * .11;
+    colors.push(1, .97, .91, shine * falloff);
+  }
+  strip.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  add(group, strip, new THREE.MeshBasicMaterial({
+    transparent: true, depthWrite: false, vertexColors: true, toneMapped: false,
+  }), 'window-glint');
   const radius = mix(foot - .043, rim - .053, (top - floor) / (h - floor));
   const bottom = foot - .041;
   const drink = surface(n, 14, (a, t) => {
@@ -300,18 +331,18 @@ function takeaway(group, small) {
     [.786, h - .02], [.56, .082], [0, .082]], paper, n, 'paper-cup');
   ring(group, .816, h - .028, .039, porcelain(), n);
   const kraft = finish('sleeve', 0xffffff, .605, { map: sleeve(), bumpMap: grain(), bumpScale: .006 });
-  lathe(group, [[.662, .49], [.78, 1.408]], kraft, n, 'sleeve');
+  lathe(group, [[.657,.49],[.665,.506],[.667,.524],[.774,1.374],[.782,1.398],[.775,1.408]], kraft, small ? 80 : 240, 'sleeve', (a, i) => i > 0 && i < 5 ? .0035 * (1 + cos(a * 80)) : 0);
   ring(group, .662, .491, .01, gold(), n);
   ring(group, .781, 1.41, .01, gold(), n);
   const lid = add(group, null, null, 'lid');
-  const plastic = finish('lid', 0x7360e0, .32, { clearcoat: .43, clearcoatRoughness: .24 });
+  const plastic = finish('lid', 0x22262b, .32, { clearcoat: .17, clearcoatRoughness: .32 });
   lathe(lid, [[.81, -.134], [.852, -.134], [.872, -.122], [.875, -.025],
     [.86, -.011], [.828, .012], [.796, .014], [.769, .046], [.743, .135], [.727, .161],
     [.706, .171], [.521, .17], [.5, .158], [.473, .119], [.468, .103], [.445, .094], [0, .094]],
   plastic, n, 'snap-fit');
   ring(lid, .757, .09, .009, plastic, n);
   ring(lid, .871, -.108, .009, plastic, n);
-  const slot = add(lid, new THREE.SphereGeometry(1, 24, 12), finish('slot', 0x160e2f, .44), 'opening');
+  const slot = add(lid, new THREE.SphereGeometry(1, 24, 12), finish('slot', 0x090605, .44), 'opening');
   slot.scale.set(.137, .009, .048);
   slot.position.set(0, .17, .609);
   const opening = ring(lid, .109, .169, .012, plastic, 36);
@@ -331,17 +362,17 @@ function whippedCream(foam, small) {
     const a = tau * (t * 2.59 + .59), r = .438 * (1 - t) ** 1.03;
     return new V(r * cos(a) + .094 * t ** 16, .078 + .605 * t + .123 * t ** 12, -r * sin(a));
   };
-  const pipe = surface(small ? 18 : 32, small ? 76 : 144, (a, t) => {
+  const pipe = surface(small ? 18 : 48, small ? 76 : 166, (a, t) => {
     const p = path(t), d = path(Math.min(1, t + .001)).sub(path(Math.max(0, t - .001))).normalize();
     const x = new V(0, 1, 0).cross(d).normalize(), y = d.clone().cross(x).normalize();
-    const radius = .245 * (1 - t ** 2.3) ** .65 * (1 + .132 * sin(a * 8 + t * 13));
+    const radius = .245 * (1 - t ** 2.3) ** .65 * (1 + .172 * sin(a * 8 + t * 14));
     return p.addScaledVector(x, radius * cos(a)).addScaledVector(y, radius * sin(a));
   });
   add(foam, pipe, cream, 'chantilly');
   // Short cylinders with round pelleted edges instead of hard cubes.
   const puffs = [
-    [-.46, .165, .316, .72, -.41, 0xf9c6cb], [.424, .214, .35, -.41, -.37, 0xfffcf4],
-    [.416, .248, -.267, .32, .74, 0xf9c6cb], [-.233, .366, -.25, -.44, .14, 0xfffbf7],
+    [-.46, .165, .316, .72, -.41, 0xe1b88b], [.424, .214, .35, -.41, -.37, 0xfffcf4],
+    [.416, .248, -.267, .32, .74, 0xe1b88b], [-.233, .366, -.25, -.44, .14, 0xfffbf7],
   ];
   for (const [x, y, z, rx, rz, color] of puffs) {
     const m = finish('puff-' + color, color, .77, { bumpMap: grain(), bumpScale: .004 });
@@ -368,8 +399,9 @@ function whippedCream(foam, small) {
 
 // Steam is a translucent ribbon of moving vapour, not part of the product
 // bounds. The shader runs only for the large version of a drink.
+const steamPlane = new THREE.PlaneGeometry(1.2, 1.24);
 function addSteam(root, top) {
-  const steam = add(root, new THREE.PlaneGeometry(1.2, 1.24), new THREE.ShaderMaterial({
+  const steam = add(root, steamPlane, new THREE.ShaderMaterial({
     uniforms: { time: { value: 0 } },
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
     vertexShader: `
@@ -411,13 +443,14 @@ function createDrink(kind, { small = false } = {}) {
   const { height, radius, top, floor, wall } = root.userData;
   const foam = root.getObjectByName('foam');
   const lid = root.getObjectByName('lid'), liquid = root.getObjectByName('liquid');
-  const steam = small ? null : addSteam(root, height);
+  const steam = small || kind === 'matcha' ? null : addSteam(root, height);
   Object.assign(root.userData, {
     foam, lid, steam,
     setFill(amount) {
       const f = clamp(amount, 0, 1), y = mix(floor, top, f);
       root.userData.surfaceY = foam.position.y = y;
       foam.visible = f > .002;
+      if (steam) steam.visible = f > .85;
       if (liquid) {
         liquid.visible = foam.visible;
         liquid.morphTargetInfluences[0] = 1 - f;

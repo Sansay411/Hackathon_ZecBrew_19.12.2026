@@ -3,6 +3,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { HttpError } from './errors.js';
 import { withQr } from './api.js';
+import { simulateDemoOrder } from './services/simulation.js';
 
 /**
  * Экран клиента и самозаказ с телефона.
@@ -24,7 +25,14 @@ export function displayToken(cafe, { rotate = false } = {}) {
 }
 
 /** Ключ доступа к одному заказу самозаказа: без него по коду заказа нельзя подглядеть чужой счёт. */
-export const orderKey = (token, code) => b64url(crypto.createHmac('sha256', token).update(String(code)).digest()).slice(0, 22);
+function orderKey(cafe, token, order) {
+  let secret = cafe.getSetting('self_order_secret');
+  if (!secret) {
+    secret = b64url(crypto.randomBytes(32));
+    cafe.setSetting('self_order_secret', secret);
+  }
+  return b64url(crypto.createHmac('sha256', secret).update(JSON.stringify([token, order.id, order.code])).digest()).slice(0, 32);
+}
 
 const safeEq = (a, b) => {
   const x = Buffer.from(String(a || ''));
@@ -94,14 +102,13 @@ export function createPublicApi({ cafe, config, rates }) {
     if (!allow(req.ip)) throw new HttpError(429, 'Слишком много заказов подряд. Подойдите к баристе.');
     const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 20) : [];
     const order = await cafe.createOrder({ items, tipFiat: req.body?.tip_fiat, source: 'self' });
-    res.status(201).json({ ...publicOrder(await withQr(order)), key: orderKey(token, order.code) });
+    res.status(201).json({ ...publicOrder(await withQr(order)), key: orderKey(cafe, token, order) });
   });
 
   r.get('/orders/:code', async (req, res) => {
     const token = checkToken(req);
-    if (!safeEq(req.query.k, orderKey(token, req.params.code))) throw new HttpError(404, 'Заказ не найден');
     const order = cafe.getOrderByCode(req.params.code);
-    if (!order) throw new HttpError(404, 'Заказ не найден');
+    if (!order || order.source !== 'self' || !safeEq(req.query.k, orderKey(cafe, token, order))) throw new HttpError(404, 'Заказ не найден');
     res.json(publicOrder(await withQr(order)));
   });
 
@@ -109,12 +116,10 @@ export function createPublicApi({ cafe, config, rates }) {
   r.post('/orders/:code/simulate', async (req, res) => {
     const token = checkToken(req);
     if (config.zcash.provider !== 'mock') throw new HttpError(404, 'Доступно только в режиме mock');
-    if (!safeEq(req.query.k, orderKey(token, req.params.code))) throw new HttpError(404, 'Заказ не найден');
     const order = cafe.getOrderByCode(req.params.code);
-    if (!order || order.status !== 'pending') throw new HttpError(404, 'Заказ не найден');
-    req.app.locals.watcher.provider.pay({ zat: order.remaining_zat || order.amount_zat, memo: order.memo });
-    await req.app.locals.watcher.tick();
-    res.json(publicOrder(await withQr(cafe.getOrderByCode(req.params.code))));
+    if (!order || order.source !== 'self' || !safeEq(req.query.k, orderKey(cafe, token, order))) throw new HttpError(404, 'Заказ не найден');
+    const updated = await simulateDemoOrder({ cafe, watcher: req.app.locals.watcher, id: order.id });
+    res.json(publicOrder(await withQr(updated)));
   });
 
   r.use((err, req, res, _next) => {
@@ -140,7 +145,15 @@ export function mountDisplayStaff(r, { cafe, config, staff, owner }) {
   });
   r.post('/display/show', staff, (req, res) => {
     const id = req.body?.order_id == null ? '' : String(Number(req.body.order_id) || '');
-    if (id && !cafe.getOrder(id)) throw new HttpError(404, 'Заказ не найден');
+    if (id) {
+      const order = cafe.getOrder(id);
+      // На общий экран можно вывести только тот чек, который доступен сотруднику в /orders/:id.
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      if (!order || (req.role === 'barista' && order.created_at < today.toISOString())) {
+        throw new HttpError(404, 'Заказ не найден');
+      }
+    }
     cafe.setSetting('display_order', id);
     res.json({ order_id: Number(id) || null });
   });

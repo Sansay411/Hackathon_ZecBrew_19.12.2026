@@ -6,6 +6,7 @@ import { attributeNote, codeFromMemo, decodeMemo, MockProvider, PaymentWatcher }
 import { validateInitData } from '../src/auth.js';
 import { openDb } from '../src/db.js';
 import { CafeService } from '../src/services/orders.js';
+import { simulateDemoOrder } from '../src/services/simulation.js';
 
 test('formatZec', () => {
   assert.equal(formatZec(150_000_000), '1.5');
@@ -46,8 +47,9 @@ test('attributeNote: memo, точная сумма без memo, чужой ко�
   assert.equal(attributeNote({ zat: 1000, memo: 'просто привет' }, orders).match, 'none');
 });
 
-function signInitData(token, user, authDate = Math.floor(Date.now() / 1000)) {
+function signInitData(token, user, authDate = Math.floor(Date.now() / 1000), extra = []) {
   const params = new URLSearchParams({ auth_date: String(authDate), query_id: 'q1', user: JSON.stringify(user) });
+  for (const [key, value] of extra) params.append(key, value);
   const dcs = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
   const secret = crypto.createHmac('sha256', 'WebAppData').update(token).digest();
   params.set('hash', crypto.createHmac('sha256', secret).update(dcs).digest('hex'));
@@ -61,6 +63,28 @@ test('validateInitData: корректная подпись, подделка, �
   assert.equal(validateInitData(data, '123:WRONG'), null);
   assert.equal(validateInitData(data.replace('42', '43'), token), null);
   assert.equal(validateInitData(signInitData(token, { id: 1 }, 1000), token), null);
+});
+
+test('initData: даже подписанный ответ должен содержать ровно одного пользователя и актуальное время', () => {
+  const token = '123:LOCAL-FIXTURE';
+  const now = Math.floor(Date.now() / 1000);
+  const user = { id: 12345678901, first_name: 'Алина' };
+  const valid = signInitData(token, user, now);
+  assert.deepEqual(validateInitData(valid, token), user, 'Telegram ID может быть длиннее 32 бит');
+  for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(validateInitData(signInitData(token, { id }), token), null);
+  }
+  for (const time of [now + 86400, 'not-a-date', '0']) {
+    assert.equal(validateInitData(signInitData(token, user, time), token), null);
+  }
+  for (const entry of [['user', JSON.stringify(user)], ['auth_date', String(now)]]) {
+    assert.equal(validateInitData(signInitData(token, user, now, [entry]), token), null);
+  }
+  const params = new URLSearchParams(valid);
+  params.append('hash', params.get('hash'));
+  assert.equal(validateInitData(params.toString(), token), null);
+  params.set('hash', 'я'.repeat(64));
+  assert.equal(validateInitData(params.toString(), token), null, 'неправильный формат подписи не должен вызывать ошибку сервера');
 });
 
 function makeCafe() {
@@ -197,6 +221,29 @@ test('MockProvider + PaymentWatcher: весь конвейер', async () => {
   await watcher.tick();
   assert.equal(cafe.getOrder(o.id).phase, 'paid');
   assert.equal(watcher.status.lastError, null);
+});
+
+test('два демо-счёта во время фонового опроса: обе оплаты видны сразу и без дублей', async (t) => {
+  const cafe = makeCafe();
+  t.after(() => cafe.db.close());
+  const provider = new MockProvider();
+  const watcher = new PaymentWatcher({ orders: cafe, provider, log: { info() {}, error() {} } });
+  const a = await cafe.createOrder({ items: [{ id: 1, qty: 1 }] });
+  const b = await cafe.createOrder({ items: [{ id: 2, qty: 1 }] });
+  const pay = ({ id }) => simulateDemoOrder({ cafe, watcher, id });
+  const polling = watcher.tick();
+  const [first, repeat, second] = await Promise.allSettled([pay(a), pay(a), pay(b)]);
+  await polling;
+  assert.equal(first.status, 'fulfilled');
+  assert.equal(repeat.reason?.status, 409, 'повтор с той же кнопки отклонён');
+  assert.equal(second.status, 'fulfilled');
+  for (const bill of [first.value, second.value]) {
+    assert.equal(bill.remaining_zat, 0, 'при ответе кнопку оплаты уже нужно скрыть');
+  }
+  assert.equal(provider.notes.length, 2);
+  assert.equal(cafe.listPayments().length, 2);
+  await watcher.tick();
+  assert.ok(cafe.listOrders().every(o => o.phase === 'paid'));
 });
 
 test('CafeService: истечение и отмена', async () => {

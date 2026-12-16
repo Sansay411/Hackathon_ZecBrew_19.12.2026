@@ -45,6 +45,45 @@ export function grain() {
   }, false);
 }
 
+// Vector paths match assets/brand-mark.svg. Drawing directly into the
+// material keeps the printed mark synchronous and offline at both LODs.
+function bean(ctx, x, y, w, h) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(w / 100, h / 100);
+  ctx.translate(-50, -50);
+  const profile = new Path2D('M19 72C6 56 21 28 42 18C55 12 69 13 76 21C69 29 59 34 48 34H31L27 44H53Q31 57 19 72Z');
+  for (const ink of ['#ffb544', '#fff3d8']) {
+    ctx.fillStyle = ink;
+    ctx.fill(profile);
+    ctx.translate(100, 100);
+    ctx.rotate(Math.PI);
+  }
+  ctx.restore();
+}
+
+// Shared across cups. Sparse iron specks, subtle throwing lines and a
+// lighter glaze between the ridges read as fired stoneware at close range.
+export function clay(stamped = false) {
+  return canvas('clay-' + stamped, 768, 256, (ctx, w, h, rand) => {
+    ctx.fillStyle = stamped ? '#252930' : '#fffefa';
+    ctx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y++) {
+      ctx.fillStyle = 'rgba(93,56,20,' + (.008 + .023 * rand()) + ')';
+      ctx.fillRect(0, y, w, 1);
+    }
+    for (let i = 0; i < 1400; i++) {
+      const x = rand() * w, y = rand() * h;
+      const r = .32 + 1.58 * rand() ** 7;
+      ctx.fillStyle = 'rgba(60,34,14,' + (.13 + .53 * rand()) + ')';
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, r * .77, rand(), 0, tau);
+      ctx.fill();
+    }
+    if (stamped) bean(ctx, w * .52, h * .376, 97, 43);
+  });
+}
+
 function bubbles(ctx, w, h, rand, count, edge) {
   for (let i = 0; i < count; i++) {
     const a = rand() * tau, d = .495 - .16 * rand() ** 2;
@@ -64,7 +103,7 @@ function bubbles(ctx, w, h, rand, count, edge) {
 
 // The milk follows the moving tip of a pitcher. Each leaf is a curved pour
 // tapering to a point and the last, thinner stream draws the stem through it.
-function latteArt(ctx, heart) {
+function latteArt(ctx, heart, tea) {
   ctx.save();
   ctx.translate(256, 256);
   ctx.rotate(heart ? -.19 : .23);
@@ -91,7 +130,7 @@ function latteArt(ctx, heart) {
   ctx.translate(0, heart ? 4 : -106);
   ctx.scale(heart ? 1 : .42, heart ? 1 : .44);
   for (let i = 0; i < 5; i++) {
-    ctx.fillStyle = i % 2 ? '#d89b57' : cream;
+    ctx.fillStyle = i % 2 ? (tea ? '#80955a' : '#bd7b45') : cream;
     ctx.beginPath();
     ctx.moveTo(0, 173);
     ctx.bezierCurveTo(-33, 105, -183, 84, -179, -46);
@@ -113,12 +152,12 @@ function latteArt(ctx, heart) {
 
 const foamColors = {
   americano: ['#391707', '#140703', '#763510', '#daa867'],
-  espresso: ['#c47c36', '#94400d', '#edb966', '#70320e'],
+  espresso: ['#8d4117', '#6e2d0d', '#db8c45', '#623415'],
   cocoa: ['#7d3b22', '#4a170b', '#ae6944', '#4b180c'],
-  matcha: ['#8bb644', '#5d942e', '#b7cc67', '#4a781f'],
+  matcha: ['#789c42', '#537527', '#9cae4c', '#374e1f'],
   latte: ['#fbe8c5', '#efc78d', '#fff9dd', '#b97236'],
   raf: ['#f3ca8a', '#d3934f', '#fff6d7', '#aa672d'],
-  cappuccino: ['#c3732a', '#a34410', '#e8a451', '#864014'],
+  cappuccino: ['#a55420', '#7b330f', '#d48432', '#592807'],
   flatwhite: ['#cf8437', '#ae582b', '#de994e', '#743112'],
 };
 
@@ -137,7 +176,7 @@ export function crema(kind) {
       ctx.ellipse(255, 255, r, r * (.9 + rand() * .2), s, 0, rand() * 2);
       ctx.stroke();
     }
-    if (['cappuccino', 'flatwhite', 'matcha'].includes(kind)) latteArt(ctx, kind !== 'cappuccino');
+    if (['cappuccino', 'flatwhite', 'matcha'].includes(kind)) latteArt(ctx, kind !== 'cappuccino', kind === 'matcha');
     // Small flow variations soften the pours without a repeating texture.
     const image = ctx.getImageData(0, 0, w, h);
     const src = new Uint8ClampedArray(image.data);
@@ -147,7 +186,9 @@ export function crema(kind) {
       const X = Math.min(w - 1, Math.max(0, Math.round(x + 5 * a + 2 * b)));
       const Y = Math.min(h - 1, Math.max(0, Math.round(y + 6 * b + 3 * a)));
       const i = (y * w + x) * 4, j = (Y * w + X) * 4;
-      const shade = (dark ? 20 : 7) * (a + b) + (rand() - .5) * 17;
+      const flow = kind === 'espresso'
+        ? 38 * noise(x / 9 + a * 2, y / 7 + b * 1.4) * smooth(.4 + a + b * .3) : 0;
+      const shade = flow + (dark ? 20 : 7) * (a + b) + (rand() - .5) * 17;
       for (let k = 0; k < 3; k++) image.data[i + k] = src[j + k] + shade;
     }
     ctx.putImageData(image, 0, 0);
@@ -161,16 +202,16 @@ export function layers(matcha) {
   return canvas(matcha ? 'tea' : 'latte', 768, 384, (ctx, w, h, rand) => {
     const image = ctx.createImageData(w, h);
     const milk = [255, 240, 209], foam = matcha ? [225, 240, 177] : [255, 241, 216];
-    const dark = matcha ? [68, 126, 15] : [103, 41, 13];
-    const light = matcha ? [166, 199, 66] : [218, 145, 75];
+    const dark = matcha ? [48, 87, 13] : [75, 26, 6];
+    const light = matcha ? [155, 181, 70] : [198, 132, 75];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const u = x / w, v = y / h;
       const a = noise(u * 9, v * 4, 9);
       const b = noise(u * 21 + a * 1.9, v * 6, 21);
       const n = noise(u * 35 - b * 2 + a, v * 16 + a, 35);
-      const level = v + a * .092 + b * .062 + n * .017;
+      const level = v + a * .124 + b * .075 + n * .024;
       const head = smooth((.165 + .015 * b + .009 * n - v) * 90);
-      const cloud = smooth((level - (matcha ? .39 : .35)) * 4);
+      const cloud = smooth((level - (matcha ? .44 : .42)) * 3.4);
       const strength = smooth((level - .22) * 2.9 + .16 * n + b * .16);
       const shade = (rand() - .5) * 8 + a * 4 - smooth((v - .86) * 7) * 19;
       const i = (y * w + x) * 4;
@@ -187,25 +228,10 @@ export function layers(matcha) {
 
 export function sleeve() {
   return canvas('sleeve', 1024, 192, (ctx, w, h) => {
-    ctx.fillStyle = '#3831a3';
+    ctx.fillStyle = '#21252c';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#4d47ba';
+    ctx.fillStyle = '#3c424e';
     for (let i = 0; i < w; i += 4) ctx.fillRect(i, 0, 1, h);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const x of [0, 512, 1024]) {
-      ctx.font = '900 57px Arial, sans-serif';
-      ctx.fillStyle = '#fff5dc';
-      ctx.fillText('ZecBrew', x, 99);
-      ctx.fillStyle = '#ffc967';
-      for (const dx of [-141, 141]) {
-        ctx.beginPath();
-        for (let k = 0; k < 8; k++) {
-          const a = k * tau / 8, r = k % 2 ? 5 : 17;
-          ctx.lineTo(x + dx + r * Math.cos(a), 95 + 1.6 * r * Math.sin(a));
-        }
-        ctx.fill();
-      }
-    }
+    for (const x of [0, 512, 1024]) bean(ctx, x, 96, 151, 141);
   });
 }

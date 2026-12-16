@@ -3,6 +3,16 @@
 > Zcash Build Weekend (Kazakhstan, 19–20 Dec 2026) · Track **I. Payments, Finance & Commerce**
 > Русская версия описания: [README.ru.md](README.ru.md)
 
+## Choose a mode
+
+| Entry point | Purpose | What actually happens |
+|---|---|---|
+| Local demo: `npm run demo` | Till, guest screen, self-order, staff roles and reports | Local SQLite + simulated payments. No TAZ or ZEC is sent. |
+| Telegram Serverless: `npm run tg:build` | Personal Mini App preview | Isolated practice orders, not a shared merchant account. No wallet, chain sync, cashier permissions or staff data. |
+| Node.js service: `npm start` | Shared till, optional Telegram bot and a separate testnet integration | Requires explicit configuration and persistent storage. The `mock` provider never talks to a blockchain. |
+
+Start with **[the demo](#5-running)**. Do not scan a demo invoice to pay or put a seed phrase or spending key on the server.
+
 ## 1. Team
 
 | Name | Role | Contact |
@@ -17,10 +27,10 @@ Small coffee shops in Kazakhstan already run their day in Telegram, but taking c
 a merchant dashboard, staff training, and, on transparent chains, publishing the shop's whole revenue and every
 customer's payment history.
 
-**ZecBrew** turns a Telegram bot into a till:
+**ZecBrew** turns a Telegram bot into a till. This describes the full Node.js service, not the Serverless preview:
 
 1. The **barista** taps drinks in a Telegram Mini App (or right in the bot chat) and presses "Issue bill".
-2. The bot shows a **ZIP-321 QR code**. The customer scans it in Zashi / Zingo / any Zcash wallet; amount and memo
+2. The bot shows a **ZIP-321 QR code**. With a configured chain provider, the customer scans it in a compatible wallet; amount and memo
    with the order code are filled in automatically.
 3. The server watches the shop's address **with a viewing key only** and flips the order to
    "✅ Paid" after the configured number of confirmations. The barista gets a haptic + the bot message updates.
@@ -38,9 +48,9 @@ Roles are enforced server-side:
 | Viewing key (UFVK) | — | read | read & set |
 | Menu, team | — | — | ✅ |
 
-### What existed before the event and what was built during it
+### Pre-event development history
 
-Built **before** Build Weekend (15–18 Dec 2026). Baseline commit `f3d191e` (16 Dec):
+Built **before** Build Weekend. Baseline commit `f3d191e` (16 Dec):
 the order/role/report core, ZIP-321 QR, payment watcher with `mock` / `devtool` / `rpc` providers,
 a dependency-free lightwalletd gRPC client, live ZEC rate (median of 3 sources), Telegram bot and Mini App, tests.
 
@@ -58,20 +68,19 @@ Also built **before** the event, in the commits right after the baseline (16 Dec
 - "Winter" redesign of all three surfaces (`web/theme.css`, `web/winter.js`): blue stage with bokeh and snow, pearl
   cards, white pills, large amounts, and festive 3D props and a zebra mascot rendered with Codex (`web/assets/fx`).
 
-Built **during** Build Weekend (19–20 Dec): see commits after the baseline commit.
-<!-- TODO: перед сабмитом перечислите здесь, что сделано за выходные (тема Wallet/Kaspi, экран клиента, чаевые, testnet-прогон…). -->
+Other **pre-event** work includes revised till and guest views, new branding, updated WebGL models, a separate
+Telegram Serverless demo and regression tests for permissions and payment states. This section is a development
+record, not a declaration that any work was completed during the event.
 
-Reused third-party code: only the npm dependencies in `package.json` (express, grammy, qrcode, three.js; all MIT) and the
-external `zcash-devtool` binary (MIT/Apache-2.0), which is called as a separate process, not vendored.
+Third-party dependencies are listed in `package.json` and locked in `package-lock.json`. The full service can call the
+external `zcash-devtool` binary (MIT/Apache-2.0) as a separate process; it is not vendored.
 
 ### Use of AI
 
 <!-- TODO: проверьте и поправьте под то, как было на самом деле. -->
 AI assistants (Claude, Codex) were used: Codex generated the logo images (`prompts.json` in the design folder) and the
 3D icons in `web/assets/3d`, the festive 3D props and mascot in `web/assets/fx` (prompts in `web/assets/fx/manifest.json`),
-and an AI coding assistant wrote a large share of the code and documentation from the author's specs. The author
-designed the product, the role/key model and the payment flow, reviewed and tested all code, and can explain
-any part of it.
+and an AI coding assistant wrote a large share of the code and documentation from the author's specs. AI assistance also covered the redesign, Serverless preview and testing. Confirm team credits and any review claims with the contributors.
 
 ## 3. Zcash Integration
 
@@ -100,17 +109,16 @@ Trust model (what the operator/app enforces, not the chain):
   then left to a human;
 - fiat prices depend on the rate the server fetched (CoinGecko / Binance / Kraken median, with a spread guard).
 
-Network: **testnet (TAZ)** is the default and the one used in the demo. Mainnet works by switching
-`ZCASH_NETWORK=main` and the lightwalletd host, but the code has not been security-reviewed.
+Network: `ZCASH_NETWORK=test` selects the test network for chain providers. It does **not** turn a mock
+payment into a testnet transaction. No mainnet readiness or security audit is claimed.
 
 ## 4. Installation
 
 Requirements: **Node.js ≥ 22.13** (uses built-in `node:sqlite`; Node 24 is fine). Windows, macOS or Linux.
 
 ```bash
-git clone <this repo>
-cd zecbrew            # the folder with package.json
-npm install
+# In the existing zecbrew folder containing package.json:
+npm ci
 ```
 
 For real testnet payments (optional, not needed for the demo mode):
@@ -126,19 +134,22 @@ For real testnet payments (optional, not needed for the demo mode):
 npm run demo
 ```
 
-Open http://localhost:3000 (the UI is in Russian). A role switcher at the top lets you act as Barista / Owner / Accountant / Guest.
-Payments are simulated with the "🧪 Демо" buttons, but go through **the same pipeline** as real ones
-(mempool → confirmations → paid; also underpay / overpay / no-memo variants).
-The rate is live; offline, set `ZEC_RATE=150000` in `env.demo`.
+Open http://localhost:3000 and choose a role in the demo bar. Keep this local: demo users can switch roles.
+Choose a drink and create a bill. A mock "payment" moves from pending to confirming to paid; a partial payment
+regenerates the request for the remainder. No funds move. For a fixed rate offline, set `ZEC_RATE=150000`
+in the local demo environment. Set `DB_PATH=:memory:` to use a disposable database. Start a fresh shell
+before running any other mode so these overrides are not inherited.
 
-Guest screen: press **🖥 Экран гостя** in the till header (or Owner → Settings → "Экран гостя и самозаказ").
-Open it on a second monitor or tablet: every bill the barista issues appears there with the QR.
-The same settings section has the table QR for **self-order from the phone**.
+To pair a second device or browser view, use the guest display control in the till or the owner's settings.
+The table QR in settings opens **self-order**, not the shared till display. These are access links: don't paste
+them into public issues or logs. Rotating links invalidates earlier URLs. A localhost link is only accessible
+on the same machine; use a separate browser window when testing locally.
 
-### B. Real testnet payments
+### B. Testnet integration (separate from demo)
+
 
 ```bash
-cp env.example .env
+# For a fresh setup only, copy env.example to .env without overwriting existing settings.
 # fill in: ZCASH_NETWORK=test, ZCASH_ADDRESS=utest1…, ZCASH_UFVK=uviewtest1…,
 #          PAYMENT_PROVIDER=devtool, DEVTOOL_BIN=<path to zcash-devtool>, LIGHTWALLETD=testnet.zec.rocks:443
 npm run wallet:init -- --birthday <block height shortly before the first payment>
@@ -146,41 +157,57 @@ npm run zcash:check        # checks lightwalletd, the view-only wallet and shows
 npm start
 ```
 
-Create a bill at http://localhost:3000, scan the QR with a testnet wallet and pay. After 1 confirmation
-(~75 s + sync interval) the order turns "Paid", and `npm run zcash:check -- --tx <txid>` shows the transaction.
+Use a separate database and a testnet-only wallet. With Telegram enabled, open the till from the authenticated bot.
+A real testnet check requires an independent testnet observation; a successful mock checkout or network ping is not evidence of a payment.
 
-### C. Telegram
+### C. Telegram on the Node.js service
 
-1. Create a bot in @BotFather, get the token.
+1. Stop any local demo before opening a tunnel. Create a separate bot in @BotFather and get the token.
 2. Expose port 3000 over HTTPS: `cloudflared tunnel --url http://localhost:3000` (or ngrok).
 3. In `.env`: `BOT_TOKEN`, `PUBLIC_URL=<tunnel URL>`, `OWNER_TG_IDS=<your Telegram id>`, **`DEV_AUTH=0`**.
    (The server refuses to start with `DEV_AUTH=1` together with a bot token or a public URL.)
 4. `npm start`. The bot gets a "Касса" menu button (Mini App) and `/new`, `/orders`, `/report`, `/screen`, `/staff`, `/key`.
 
+### D. Telegram Serverless preview
+
+This is an alternative to C, not a second handler for the same live bot. Use a separate, empty test bot.
+The preview supports private-chat `/start` and `/help`, with a per-user demo cart/order flow. The /start reply includes an animated welcome and a button to the coffee storefront; /help is text-only. Supported Telegram clients open the app fullscreen. A cart draft can be recovered for six hours on this device; prices are always taken from the current menu. The public web storefront is a read-only menu with a link to Telegram; it does not collect orders or payments. The preview uses a coin instead of a QR code and
+cannot request a wallet transfer. It has no shared SQLite database, guest display, merchant roles, UFVK or live
+funds. Each user's history holds up to 24 practice orders. Orders older than 24 hours are hidden; storage expires 24 hours after the last write.
+
+1. Run `npm run tg:build` to prepare the allowlisted Mini App files locally; this does not publish anything.
+2. For deployment only, use `npx tgcloud login` with the bot's **Serverless CLI access** credential, not its
+   Bot API token. Keep credentials out of source files and shell history.
+3. Run `npx tgcloud status` and verify the destination. **`npm run tg:deploy` replaces remote modules**; do not
+   use it on a running bot without reviewing the target and preserving the current deployment.
+4. In BotFather, use the URL returned by the push for both the Mini App and menu button. Verify from the
+   private chat in Telegram, not by opening an anonymous browser tab.
+
 ## 6. Testing
 
 ```bash
-npm test                 # 30 unit/integration tests, offline (+1 live test, skipped by default)
+npm test                 # offline suite; live network check skipped by default
 LIVE=1 npm test          # + live connection to testnet lightwalletd (testnet.zec.rocks)
 ```
 
-On Windows PowerShell: `$env:LIVE=1; npm test`.
+On Windows PowerShell: `npm.cmd test`. The optional live check contacts a testnet node, not a wallet.
 
 Covered: ZIP-321 URI and memo encoding, memo decoding, payment→order matching, Telegram `initData` HMAC
 validation, mempool → confirmation → paid, underpayment and remainder QR, overpayment, payment without memo,
 unmatched payments, late payments, rate median / outlier rejection / staleness, lightwalletd protobuf parsing,
-HTTP role checks (barista cannot read the UFVK, revenue or past shifts), unsafe `DEV_AUTH` refusal.
+HTTP role checks, Telegram identity validation, guest order isolation, repeat simulation guards, mock-to-report
+consistency and unsafe `DEV_AUTH` refusal.
 
 Manual check in demo mode (`npm run demo`):
 1. Barista (Бариста): add 2 × Капучино + Круассан → "Выставить счёт" → QR with amount in ZEC and the order code.
-2. Simulate a full payment → "confirming" → "✅ Заказ оплачен".
-3. Try "🧪 Демо: недоплата": the order stays open and the QR switches to the remaining amount.
-4. Accountant (Бухгалтер): "Выручка" shows the order, CSV export works; "Ключ" shows the UFVK.
+2. Simulate a full payment: "Оплатить полностью" → confirming → paid.
+3. Create another bill and try the partial payment option: the order stays open and the QR switches to the remaining amount.
+4. Accountant (Бухгалтер): "Выручка" shows the order, CSV export works; "Ключ" shows the configured viewing key or a not-configured message.
 5. Barista: the "Ключ" and "Выручка" tabs are not available.
 
 ## 7. Limitations
 
-- **Testnet only in the demo**; no security audit — do not use with significant mainnet funds.
+- **Demo payments are simulated**, not on testnet or mainnet. Do not use this prototype for real funds.
 - The `devtool` provider needs a locally built `zcash-devtool` (Rust). There is no in-process light client yet.
 - Detection latency = block time (~75 s) × `ZCASH_MINCONF` + `SYNC_MS`. `ZCASH_MINCONF=0` (instant, mempool) is
   supported only with the `rpc` provider and is risky.

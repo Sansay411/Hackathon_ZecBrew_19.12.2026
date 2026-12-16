@@ -2,20 +2,27 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-  <title>ZecBrew — для гостя</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex,nofollow" />
+  <meta name="theme-color" content="#161514" />
+  <title>ZecBrew · Меню</title>
   <link rel="icon" href="/assets/favicon.png" />
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="theme-color" content="#0b33e0" />
-  <script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js" } }</script>
   <link rel="stylesheet" href="/theme.css" />
   <link rel="stylesheet" href="/customer.css" />
+  <script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js" } }</script>
 </head>
 <body class="guest">
-  <main id="app" aria-live="polite">
-    <div class="splash"><img src="/assets/logo.png" alt="" /><div class="spinner"></div></div>
+  <main id="app" tabindex="-1">
+    <div class="splash" role="status">
+      <img src="/assets/logo.png" alt="ZecBrew" width="84" height="84" />
+      <span>Загружаем меню…</span>
+      <div class="spinner" aria-hidden="true"></div>
+    </div>
   </main>
+  <div id="connection" role="status" hidden></div>
   <div id="toast" role="status"></div>
+  <noscript>Для открытия меню включите JavaScript.</noscript>
   <script type="module" src="/customer.js"></script>
   <script type="module" src="/scene3d.js"></script>
 </body>

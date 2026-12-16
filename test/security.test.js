@@ -7,9 +7,9 @@ import { CafeService } from '../src/services/orders.js';
 import { createApi } from '../src/api.js';
 import { unsafeConfigError } from '../src/config.js';
 
-function makeApp() {
+function makeApp({ devAuth = true } = {}) {
   const config = {
-    cafeName: 'Test', fiat: 'kzt', orderTtlMin: 15, ownerIds: [1], devAuth: true, botToken: '',
+    cafeName: 'Test', fiat: 'kzt', orderTtlMin: 15, ownerIds: [1], devAuth, botToken: '',
     zcash: { address: 'utest1shop', ufvk: 'uviewtest1secret', minConf: 1, provider: 'mock', network: 'test' },
   };
   const db = openDb(':memory:');
@@ -22,11 +22,11 @@ function makeApp() {
 }
 
 async function withServer(app, fn) {
-  const srv = app.listen(0);
+  const srv = app.listen(0, '127.0.0.1');
   await new Promise((r) => srv.once('listening', r));
   const base = `http://127.0.0.1:${srv.address().port}/api`;
   const call = (path, user, opts = {}) =>
-    fetch(base + path, { ...opts, headers: { 'content-type': 'application/json', ...(user ? { 'x-dev-user': String(user) } : {}) } });
+    fetch(base + path, { ...opts, headers: { 'content-type': 'application/json', ...(user ? { 'x-dev-user': String(user) } : {}), ...opts.headers } });
   try {
     await fn(call);
   } finally {
@@ -56,8 +56,29 @@ test('API: бариста не открывает заказы прошлых с
   await withServer(app, async (call) => {
     assert.equal((await call(`/orders/${old.id}`, 2)).status, 404);
     assert.equal((await call(`/orders/${old.id}/cancel`, 2, { method: 'POST' })).status, 404);
+    assert.equal((await call(`/orders/${old.id}/simulate`, 2, { method: 'POST' })).status, 404);
+    const show = { method: 'POST', body: JSON.stringify({ order_id: old.id }) };
+    assert.equal((await call('/display/show', 2, show)).status, 404, 'бариста не выводит старый чек на экран гостя');
+    assert.equal(cafe.getSetting('display_order'), null);
+    assert.equal((await call('/display/show', 1, show)).status, 200, 'владелец может показать старый чек');
+    assert.equal(cafe.getSetting('display_order'), String(old.id));
     assert.equal((await call(`/orders/${old.id}`, 1)).status, 200, 'владелец видит всё');
   });
+});
+
+test('DEV_AUTH: локальная роль не работает с выключенным демо или при пересылке запросов через прокси', async (t) => {
+  for (const devAuth of [false, true]) {
+    const { app, db } = makeApp({ devAuth });
+    t.after(() => db.close());
+    await withServer(app, async (call) => {
+      assert.equal((await call('/me', 1)).status, devAuth ? 200 : 401);
+      for (const headers of [
+        { 'x-forwarded-for': '192.0.2.1' },
+        { 'x-forwarded-host': 'example.test' },
+        { forwarded: 'for=192.0.2.1' },
+      ]) assert.equal((await call('/me', 1, { headers })).status, 401);
+    });
+  }
 });
 
 test('DEV_AUTH: нельзя включать вместе с ботом или публичным адресом', () => {

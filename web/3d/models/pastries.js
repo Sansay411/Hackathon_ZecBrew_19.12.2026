@@ -15,6 +15,7 @@ function pastry(name, small, build) {
     let seed = 814;
     const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     build(group, small, rand);
+    plate(group, small, rand);
     cache.set(key, group);
   }
   return cache.get(key).clone();
@@ -85,8 +86,50 @@ function scatter(group, name, geometry, material, points) {
   group.add(batch);
 }
 
+// An oval dessert plate. Baked occlusion follows the actual footprint of
+// the wedge / rolled crescent, not an unrelated shadow floating below it.
+function plate(group, small, rand) {
+  const roll = group.name === 'croissant';
+  const width = roll ? 1.54 : 1.38, depth = roll ? 1.23 : 1.13;
+  const profile = [
+    [0, -.105], [.51, -.105], [.54, -.14], [.59, -.14], [.63, -.094],
+    [.86, -.052], [.96, -.012], [.995, .018], [1, .037], [.997, .054],
+    [.985, .061], [.953, .055], [.91, .032], [.85, .005],
+  ];
+  const rings = small ? 12 : 27;
+  for (let i = 0; i <= rings; i++) profile.push([.82 * (1 - i / rings), -.004]);
+  const enamel = color(roll ? 0xf5f2ea : 0x363941);
+  const rim = color(0xb7af9f);
+  const dish = surface(small ? 56 : 104, profile.length - 1, (u, v) => {
+    const row = Math.round(v * (profile.length - 1));
+    const [r, y] = profile[row];
+    const x = width * sin(u * tau) * r, z = depth * cos(u * tau) * r;
+    const shade = (row === 10 ? rim : enamel).clone();
+    const d = roll
+      ? Math.abs(Math.hypot(x, z - .52) - .915) - .48 * Math.max(0, .7 - z)
+      : Math.max(Math.abs(z) - .36 * (x + 1.1), x - 1.09 + .265 * z * z);
+    if (row >= 11) {
+      const contact = 1 - T.MathUtils.smoothstep(d, -.1, .31);
+      shade.multiplyScalar(1 - .76 * contact);
+    }
+    return [vec(x, y, z), shade];
+  });
+  add(group, 'stoneware', dish, new T.MeshStandardMaterial({
+    vertexColors: true, roughness: .46, bumpMap: pores(), bumpScale: .0013,
+  }));
+  const crumbs = [];
+  for (let i = 0; i < (small ? 10 : 32); i++) {
+    const a = (i % 3 - 1) * .93 + (rand() - .5) * .42;
+    const r = (.55 + .29 * rand()) * (roll ? 1 : 1.1);
+    const span = .011 + .023 * rand() ** 2;
+    crumbs.push([vec(r * sin(a), span * .43, r * cos(a)), vec(span, .48 * span, span * .7),
+      [0x894221, 0xdca254, 0xc4792e][i % 3], rand()]);
+  }
+  scatter(group, 'crumbs', new T.IcosahedronGeometry(1), new T.MeshStandardMaterial({ roughness: .77 }), crumbs);
+}
+
 function roll(group, small, rand) {
-  const toasted = color(0x8d2504), butter = color(0xffa524), edge = color(0xffda85);
+  const toasted = color(0x742706), butter = color(0xf08820), edge = color(0xffcf7d);
   // Warping the angular cross-section pulls the ends of each layer forward.
   // Adjacent turns have a dark, compressed seam and a bright overhanging lip.
   const cuts = [-1, -.82, -.61, -.39, -.14, .14, .39, .61, .82, 1];
@@ -101,21 +144,21 @@ function roll(group, small, rand) {
     const local = index < 4 ? t : 1 - t;
     const strands = cos(tau * (5 * local + .12 * sin(a * 5 + k) + .05 * sin(a * 11)));
     const crest = bump * (.93 + .07 * sin(a * 3 + index));
-    const ripple = .009 * sin(a * 7 + k * 15) + .004 * sin(a * 13 - k * 42) + .006 * strands;
-    const r = size * (.422 + .132 * crest + ripple);
+    const ripple = .018 * sin(a * 7 + k * 15) + .009 * sin(a * 13 - k * 42) + .014 * strands + .0034 * sin(74 * a + 181 * k);
+    const r = size * (.422 + .153 * crest + ripple);
     const radial = sin(a) * r;
     const x = 1.015 * sin(angle) - radial * sin(angle);
     const z = .55 - .885 * cos(angle) + radial * cos(angle);
-    const y = Math.max(.006, .047 + .361 * size + cos(a) * r * .897);
+    const y = Math.max(.006, .047 + .39 * size + cos(a) * r * .897);
     const bake = .18 + .46 * (1 - cos(a)) + .1 * sin(7 * a + 21 * k) + .06 * strands;
     const tint = toasted.clone().lerp(butter, T.MathUtils.clamp(bake, 0, 1));
     tint.lerp(edge, .78 * Math.exp(-Math.abs(local - .095) * 23) + .1 * Math.max(0, strands));
     tint.multiplyScalar((.32 + .75 * crest) * (.94 + .06 * sin(43 * k + 13 * a)));
     return [vec(x, y, z), tint];
   }
-  const geo = surface(small ? 24 : 60, 9 * (small ? 12 : 32), dough);
+  const geo = surface(small ? 24 : 84, 9 * (small ? 12 : 42), dough);
   add(group, 'butter-layers', geo, new T.MeshPhysicalMaterial({
-    vertexColors: true, roughness: .42, clearcoat: .26, clearcoatRoughness: .32,
+    vertexColors: true, roughness: .54, clearcoat: .12, clearcoatRoughness: .36,
     bumpMap: pores(), bumpScale: .01,
   }));
   const flakes = [];
@@ -220,7 +263,7 @@ function cheesecake(group, small, rand) {
         const a = tau * i / count + row * .41;
         const p = vec(cx + radius * ring * cos(a), cy + radius * y, cz + radius * ring * sin(a));
         const r = radius * (.19 + rand() * .052);
-        ruby.push([p, vec(r, 1.07 * r, r), [0xfb2037, 0xc60027, 0xe7072b][i % 3]]);
+        ruby.push([p, vec(r, 1.07 * r, r), [0xd61d32, 0x8d0e16, 0xb11222][i % 3]]);
       }
     }
   }

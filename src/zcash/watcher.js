@@ -145,8 +145,14 @@ export class PaymentWatcher {
     clearInterval(this.timer);
   }
 
-  async tick() {
-    if (this.busy) return;
+  tick() {
+    if (this.inFlight) return this.inFlight;
+    const work = this.#poll();
+    this.inFlight = work.finally(() => { this.inFlight = null; });
+    return this.inFlight;
+  }
+
+  async #poll() {
     this.busy = true;
     try {
       this.orders.expire();

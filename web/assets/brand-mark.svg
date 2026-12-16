@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" role="img" aria-labelledby="brand-title">
+  <title id="brand-title">ZecBrew</title>
+  <!-- A bean in two roasts; its crease draws the Z. -->
+  <g>
+    <circle cx="50" cy="50" r="49" fill="#161514"/>
+    <path fill="#FFB544" d="M19 72C6 56 21 28 42 18C55 12 69 13 76 21C69 29 59 34 48 34H31L27 44H53Q31 57 19 72Z"/>
+    <path fill="#FFF3D8" transform="rotate(180 50 50)" d="M19 72C6 56 21 28 42 18C55 12 69 13 76 21C69 29 59 34 48 34H31L27 44H53Q31 57 19 72Z"/>
+  </g>
+</svg>

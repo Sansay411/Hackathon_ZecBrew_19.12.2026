@@ -2,27 +2,28 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>ZecBrew — касса</title>
   <link rel="icon" href="/assets/favicon.png" />
   <link rel="apple-touch-icon" href="/assets/icon-192.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="theme-color" content="#0b33e0" />
+  <meta name="theme-color" content="#161514" />
   <script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js" } }</script>
   <link rel="stylesheet" href="/theme.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
-<body>
+<body class="till">
   <div id="devbar" hidden></div>
   <header id="workspace" hidden>
     <div id="brand"></div>
     <nav id="tabbar" aria-label="Разделы" hidden></nav>
     <div id="quick"></div>
   </header>
-  <main id="app" aria-live="polite">
-    <div class="splash"><img src="/assets/logo.png" alt="" /><div class="spinner"></div></div>
+  <main id="app">
+    <div class="splash" role="status" aria-label="Загружаем кассу"><img src="/assets/logo.png" alt="" /><div class="spinner"></div></div>
   </main>
   <button id="mainbtn" class="main-button" hidden></button>
+  <span id="updates" class="sr" role="status" aria-atomic="true"></span>
   <div id="toast" role="status"></div>
   <script type="module" src="/app.js"></script>
   <script type="module" src="/scene3d.js"></script>

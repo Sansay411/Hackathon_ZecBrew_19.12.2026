@@ -19,16 +19,16 @@ export function iconName(item) {
   return null;
 }
 
-const fallback = { americano: 'espresso', flatwhite: 'cappuccino' };
-
 export function ui3d(name, cls = 'i3d', stage = '') {
   return `<span class="${cls}" data-model="${name}"${stage ? ` data-stage="${stage}"` : ''} aria-hidden="true">
-    <img src="/assets/3d/${fallback[name] || name}.webp" alt="" decoding="async" />
+    <img src="/assets/3d/${name}.webp" alt="" decoding="async" />
   </span>`;
 }
 
 export function iconHtml(item, _esc, cls = 'i3d') {
   const name = iconName(item);
+  // Dense receipt / staff lists and the mobile dialog shouldn't allocate 3D viewports.
+  if (cls === 'mini' && name) return `<img class="mini" src="/assets/3d/${name}.webp" alt="" decoding="async" />`;
   return name ? ui3d(name, cls) : `<span class="${cls} custom" aria-hidden="true">${svg('cup')}</span>`;
 }
 
@@ -48,6 +48,7 @@ export async function initTelegram() {
 
 // One stroke language across desktop navigation, touch controls and invoice states.
 const paths = {
+  search: 'M15.5 15.5 21 21M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 0 1 15 0Z',
   cup: 'M3 9h14v4a7 7 0 0 1-14 0ZM17 10h1.5a2.75 2.75 0 0 1 0 5.5h-2M3 21h15M7 6c-2-2 2-2 0-4M12 6c-2-2 2-2 0-4',
   receipt: 'M4.5 3.5 7 5l2.5-1.5L12 5l2.5-1.5L17 5l2.5-1.5v17L17 19l-2.5 1.5L12 19l-2.5 1.5L7 19l-2.5 1.5ZM8 9h8m-8 4h5',
   chart: 'M3 19.5V5m0 14.5h18M7.5 16v-5m5 5V5m5 11V8',

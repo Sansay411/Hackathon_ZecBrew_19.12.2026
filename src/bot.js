@@ -2,6 +2,9 @@ import { Bot, InlineKeyboard, InputFile } from 'grammy';
 import QRCode from 'qrcode';
 import { formatZec } from './zcash/zip321.js';
 import { displayToken } from './display.js';
+import { simulateDemoOrder } from './services/simulation.js';
+
+const startOfDay = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
 
 const ROLE_NAME = { owner: 'владелец', barista: 'бариста', accountant: 'бухгалтер' };
 
@@ -16,6 +19,11 @@ export function money(v, fiat) {
  */
 export function createBot({ cafe, config, watcher, log = console }) {
   const bot = new Bot(config.botToken);
+  bot.use((ctx, next) => ctx.chat?.type === 'private' ? next() : undefined);
+  const activeOrder = (id, userId) => {
+    const o = cafe.getOrder(id);
+    return o && (cafe.roleOf(userId) !== 'barista' || o.created_at >= startOfDay()) ? o : null;
+  };
   const carts = new Map(); // chatId -> Map(itemId -> qty)
   const canWebApp = config.publicUrl.startsWith('https://');
   const fiat = config.fiat;
@@ -162,6 +170,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
 
   bot.callbackQuery(/^cancel:(\d+)$/, roleGuard(['owner', 'barista']), async (ctx) => {
     try {
+      if (!activeOrder(ctx.match[1], ctx.from.id)) return ctx.answerCallbackQuery({ text: 'Заказ не найден' });
       cafe.cancelOrder(ctx.match[1]);
       await ctx.answerCallbackQuery({ text: 'Отменён' });
     } catch (e) {
@@ -170,13 +179,14 @@ export function createBot({ cafe, config, watcher, log = console }) {
   });
 
   bot.callbackQuery(/^sim:(\d+)$/, roleGuard(['owner', 'barista']), async (ctx) => {
-    const order = cafe.getOrder(ctx.match[1]);
-    if (!order || order.status !== 'pending' || !watcher?.provider.pay) {
-      return ctx.answerCallbackQuery({ text: 'Заказ уже закрыт' });
+    const order = activeOrder(ctx.match[1], ctx.from.id);
+    if (!order || config.zcash.provider !== 'mock') return ctx.answerCallbackQuery({ text: 'Демо недоступно' });
+    try {
+      await simulateDemoOrder({ cafe, watcher, id: order.id });
+      await ctx.answerCallbackQuery({ text: 'Демо-платёж принят' });
+    } catch (error) {
+      await ctx.answerCallbackQuery({ text: error.message, show_alert: true });
     }
-    watcher.provider.pay({ zat: order.remaining_zat, memo: order.memo });
-    await watcher.tick();
-    await ctx.answerCallbackQuery({ text: 'Платёж отправлен в демо-сеть' });
   });
 
   // Обновляем карточку счёта при смене статуса (оплата пришла в том числе из Mini App).
@@ -235,7 +245,7 @@ export function createBot({ cafe, config, watcher, log = console }) {
 
   // ---------- Списки и отчёты ----------
   bot.command('orders', roleGuard(['owner', 'barista', 'accountant']), async (ctx) => {
-    const list = cafe.listOrders({ limit: 10 });
+    const list = cafe.listOrders({ limit: 10, since: cafe.roleOf(ctx.from.id) === 'barista' ? startOfDay() : undefined });
     if (!list.length) return ctx.reply('Заказов пока нет.');
     const icon = { pending: '⏳', paid: '✅', expired: '⌛', cancelled: '✖️' };
     await ctx.reply(

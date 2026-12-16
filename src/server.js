@@ -49,6 +49,7 @@ watcher.start();
 
 const app = express();
 app.disable('x-powered-by');
+app.use((_req, res, next) => { res.set('Referrer-Policy', 'no-referrer'); next(); });
 app.locals.watcher = watcher;
 app.use('/api/public', createPublicApi({ cafe, config, rates }));
 app.use('/api', createApi({ cafe, config, watcher, rates }));
@@ -58,7 +59,7 @@ const three = path.join(root, '..', 'node_modules', 'three');
 app.use('/vendor/three/build', express.static(path.join(three, 'build'), { maxAge: '7d' }));
 app.use('/vendor/three/jsm', express.static(path.join(three, 'examples', 'jsm'), { maxAge: '7d' }));
 
-app.listen(config.port, () => {
+app.listen(config.port, config.devAuth ? '127.0.0.1' : undefined, () => {
   console.log(`☕ ${config.cafeName}: http://localhost:${config.port}`);
   console.log(`   платежи: ${z.provider}${z.provider === 'devtool' ? ` (${z.lightwalletd})` : ''}, сеть: ${z.network}, подтверждений: ${z.minConf}, валюта: ${config.fiat.toUpperCase()}`);
   if (config.devAuth) console.log('   DEV_AUTH=1: вход без Telegram, роли переключаются вверху страницы');
