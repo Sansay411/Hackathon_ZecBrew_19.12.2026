@@ -186,18 +186,24 @@ function renderShowcase() {
   const show = async (dir = 1) => {
     const it = list[D.showcaseI % list.length];
     if (!it) return;
+    const host = $('#portal');
+    const sc = await mountPortal(host, it, { dir });
+    if (D.view !== 'showcase' || !host.isConnected) return; // экран уже сменился, пока грузилась 3D-сцена
     $('#scName').textContent = it.name;
     $('#scPrice').textContent = money(it.price_fiat);
     document.querySelectorAll('#scDots i').forEach((d, i) => d.classList.toggle('on', i === D.showcaseI % list.length));
-    const sc = await mountPortal($('#portal'), it, { dir });
     sc?.stir(false);
     sc?.setFill(1);
   };
-  show();
-  D.showcaseTimer = setInterval(() => {
-    D.showcaseI++;
-    show(1);
-  }, 4500);
+  // Листаем витрину только после того, как первая сцена встала: иначе медленная загрузка 3D сбивает порядок.
+  show().then(() => {
+    if (D.view !== 'showcase') return;
+    clearInterval(D.showcaseTimer);
+    D.showcaseTimer = setInterval(() => {
+      D.showcaseI++;
+      show(1);
+    }, 4500);
+  });
 }
 
 function renderBill(o, isNew) {
