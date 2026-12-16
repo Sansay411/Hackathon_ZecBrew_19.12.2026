@@ -2,10 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { bindAccessScope } from '../src/auth.js';
 import { openDb } from '../src/db.js';
 import { CafeService } from '../src/services/orders.js';
 import { createApi } from '../src/api.js';
-import { unsafeConfigError } from '../src/config.js';
+import { unsafeConfigError, listenHost } from '../src/config.js';
 
 function makeApp({ devAuth = true } = {}) {
   const config = {
@@ -18,7 +19,7 @@ function makeApp({ devAuth = true } = {}) {
   cafe.upsertStaff({ tg_id: 3, name: 'Бухгалтер', role: 'accountant' });
   const watcher = { status: {}, provider: { pay() {} }, tick: async () => {} };
   const app = express().use('/api', createApi({ cafe, config, watcher, rates: { status: () => ({}) } }));
-  return { app, cafe, db };
+  return { app, cafe, db, watcher, config };
 }
 
 async function withServer(app, fn) {
@@ -86,6 +87,49 @@ test('DEV_AUTH: нельзя включать вместе с ботом или 
   assert.equal(unsafeConfigError(base, {}), null);
   assert.ok(unsafeConfigError({ ...base, botToken: '123:abc' }, {}));
   assert.ok(unsafeConfigError({ ...base, publicUrl: 'https://abc.trycloudflare.com' }, {}));
-  assert.equal(unsafeConfigError({ ...base, botToken: '123:abc' }, { DEV_AUTH_I_KNOW: '1' }), null);
+  assert.ok(unsafeConfigError({ ...base, botToken: '123:abc' }, { DEV_AUTH_I_KNOW: '1' }));
   assert.equal(unsafeConfigError({ ...base, devAuth: false, botToken: '123:abc' }, {}), null);
+});
+
+test('devtool: локальный старт требует отдельной тестовой конфигурации, не подставляет mock', () => {
+  const local = { devAuth: true, botToken: '', publicUrl: 'http://localhost:3000' };
+  const z = { provider: 'devtool', network: 'test', minConf: 1, toleranceZat: 0,
+    address: 'utest1' + 'x'.repeat(120), ufvk: 'uviewtest1' + 'x'.repeat(220), lightwalletd: 'testnet.zec.rocks:443' };
+  const c = { ...local, zcash: z };
+  assert.equal(unsafeConfigError(c, {}), null);
+  assert.equal(listenHost(c), '127.0.0.1');
+  for (const patch of [{ address: '' }, { address: 'utest1devplaceholder' }, { ufvk: '' },
+    { network: 'main' }, { minConf: 0 }, { minConf: 1.5 }, { toleranceZat: -1 }, { provider: 'typo' }]) {
+    assert.ok(unsafeConfigError({ ...c, zcash: { ...z, ...patch } }, {}));
+  }
+  assert.ok(unsafeConfigError({ ...local, publicUrl: 'https://coffee.example' }, { DEV_AUTH_I_KNOW: '1' }));
+  assert.ok(unsafeConfigError({ ...local, devAuth: false, publicUrl: 'http://coffee.example' }, {}));
+  assert.ok(unsafeConfigError({ ...local, ownerIds: [1.1] }, {}));
+});
+
+test('режим БД привязан к авторизации и сети, локальные роли не записываются в staff', async (t) => {
+  const { app, cafe, db, config } = makeApp();
+  t.after(() => db.close());
+  bindAccessScope(cafe, config);
+  bindAccessScope(cafe, config);
+  assert.throws(() => bindAccessScope(cafe, { ...config, devAuth: false }), /DB_PATH/);
+  assert.throws(() => bindAccessScope(cafe, { ...config, zcash: { ...config.zcash, provider: 'devtool' } }), /DB_PATH/);
+  await withServer(app, async (call) => {
+    for (const [id, role] of [[1001, 'owner'], [1002, 'barista'], [1003, 'accountant']]) {
+      assert.equal((await (await call('/me', id)).json()).role, role);
+      assert.equal(cafe.roleOf(id), null);
+    }
+    for (const headers of [{ 'x-forwarded-proto': 'https' }, { 'x-real-ip': '192.0.2.2' },
+      { authorization: 'tma bad' }, { origin: 'https://foreign.example' }]) {
+      assert.equal((await call('/me', 1001, { headers })).status, 401);
+    }
+    for (const id of ['+1', '1e0', '01']) assert.equal((await call('/me', id)).status, 401);
+  });
+});
+
+test('БД предыдущей версии с локальными сотрудниками нельзя подключить к Telegram', (t) => {
+  const { cafe, db, config } = makeApp({ devAuth: false });
+  t.after(() => db.close());
+  cafe.upsertStaff({ tg_id: 1001, name: 'Айгерим (владелец)', role: 'owner' });
+  assert.throws(() => bindAccessScope(cafe, config), /DB_PATH/);
 });
