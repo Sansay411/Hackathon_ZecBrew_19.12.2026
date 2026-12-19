@@ -1,5 +1,7 @@
 // Guest and countertop views use public endpoints only. Never bootstrap a staff session.
 import { iconHtml, iconName, ui3d, svg, initTelegram } from '/icons.js';
+import { configureFullscreen } from '/fullscreen.js';
+import { snow, mountAmbientSnow, snowflakeIcon } from '/winter.js';
 
 const $ = (selector, el = document) => el.querySelector(selector);
 const app = $('#app');
@@ -15,6 +17,7 @@ const currency = { kzt: '₸', usd: '$', rub: '₽', eur: '€' };
 const cart = new Map();
 let cafe, rate, order, saved, tg, toastTimer, rotation, pollTimer, lastSignature;
 let menu = [], category = null, index = 0, tip = 0, step = '', busy = false, polling = false;
+let paymentStale = false, visibilityGeneration = 0;
 let en = qs.get('lang') === 'en';
 if (!qs.has('lang')) {
   try { en = sessionStorage.getItem('zb.guest.language') === 'en'; } catch { /* storage disabled */ }
@@ -40,10 +43,12 @@ const count = () => [...cart.values()].reduce((n, q) => n + q, 0);
 const gratuity = (pct = tip) => Math.round(total() * pct / 100);
 const live = () => order?.status === 'pending';
 const confirming = () => live() && order.phase === 'confirming';
+const hasQr = o => o?.payment_ready !== false && Boolean(o?.qr);
 const remainingTime = () => Math.max(0, Math.ceil((Date.parse(order?.expires_at) - Date.now()) / 1000)) || 0;
 const clock = () => `${Math.floor(remainingTime() / 60)}:${pad(remainingTime() % 60)}`;
 
 document.body.classList.add(selfOrder ? 'mode-order' : 'mode-display');
+mountAmbientSnow(selfOrder ? 'light' : 'dark', selfOrder ? 14 : 26);
 function toast(msg) {
   $('#toast').textContent = msg;
   $('#toast').classList.add('show');
@@ -74,11 +79,14 @@ initTelegram().then(webApp => {
   tg = webApp;
   tg.ready?.();
   tg.expand?.();
-  if (selfOrder && tg.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes?.();
+  if (selfOrder && tg.initData) {
+    if (tg.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes?.();
+    configureFullscreen(tg);
+  }
   tg.BackButton?.onClick?.(() => { if (step === 'cart' && !busy) renderMenu(); });
   syncTelegram();
   for (const setter of ['setHeaderColor', 'setBackgroundColor', 'setBottomBarColor']) {
-    try { tg[setter]?.('#161514'); } catch { /* version-specific */ }
+    try { tg[setter]?.(selfOrder ? '#f7f3ec' : '#0f221a'); } catch { /* version-specific */ }
   }
 }).catch(() => {});
 
@@ -104,6 +112,13 @@ function notice(active) {
   const el = $('#connection');
   el.hidden = !active;
   el.textContent = !active ? '' : tr('Связь прервалась. Проверяем статус…', 'Reconnecting to check status…');
+}
+
+// Never leave a payable QR visible after losing the current invoice state.
+function suspendPayment() {
+  if (!live() || paymentStale) return;
+  paymentStale = true;
+  renderInvoice();
 }
 
 // Reuse the active control when refreshing counts and filters; keep touch scroll position.
@@ -144,12 +159,11 @@ function renderError(status) {
 }
 
 function header(back = false) {
-  const mode = cafe.demo ? tr('Демо', 'Demo') : cafe.network === 'main' ? 'Mainnet' : 'Testnet';
+  const mode = unit() === 'TAZ' ? 'Zcash · TAZ' : 'Zcash · ZEC';
   return `<header class="guest-head">
     ${back ? `<button class="circle" data-back aria-label="${tr('Назад к меню','Back to menu')}">${svg('back')}</button>`
-      : '<img src="/assets/icon-192.png" alt="" width="42" height="42">'}
+      : '<img src="/assets/brand-mark.svg" alt="" width="36" height="36">'}
     <strong>${esc(cafe.name)}</strong>
-    ${rate ? `<span class="exchange">1 ${unit()} = ${money(rate)}</span>` : ''}
     <span class="network">${mode}</span>
     <button class="language" data-lang aria-label="${tr('Switch to English', 'Переключить на русский')}">${tr('EN','RU')}</button>
   </header>`;
@@ -179,7 +193,9 @@ function feature(direction) {
   const list = items(), m = list[index];
   const pause = !selfOrder && list.length > 1 ? `<button data-pause aria-label="${paused ? tr('Запустить показ', 'Play carousel') : tr('Приостановить показ','Pause carousel')}">
     <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" fill="currentColor"><path d="${paused ? 'M6 3v18l15-9z' : 'M5 4h5v16H5zm9 0h5v16h-5z'}"/></svg></button>` : '';
+  const snowLayer = !selfOrder ? snow(22, 'dark') : '';
   return `<section class="feature">
+    ${snowLayer}
     <div class="eyebrow"><span>${label(m.category)}</span>${pause}<span class="folio">${pad(index + 1)} <i></i> ${pad(list.length)}</span></div>
     ${product(m, selfOrder ? 'menu' : 'showcase', direction, list.length)}
     <div class="description" aria-live="${selfOrder ? 'polite' : 'off'}">
@@ -192,9 +208,9 @@ function feature(direction) {
 function showcase(direction = 1) {
   screen('showcase', header() + (!menu.length ? emptyMenu() : `<div class="show-layout">
     <section class="introduction">
-      <div class="eyebrow">${tr('Оплата на кассе','At the counter')}</div>
-      <h1>${tr('Кофе <br>за', 'Coffee <br>for')} <em>${unit()}</em></h1>
-      <p>${tr('Скажите баристе, что приготовить. Здесь появится QR-код заказа.', 'Order with your barista. Your QR code will appear here.')}</p>
+      <div class="eyebrow">${esc(cafe.name)}</div>
+      <h1>${tr('Кофе за', 'Coffee for')} ${unit()}</h1>
+      <p>${tr('Скажите баристе, что приготовить. Здесь появится QR-код вашего заказа.', 'Order with your barista. Your payment QR will appear here.')}</p>
     </section>
     ${feature(direction)}
   </div>`));
@@ -306,17 +322,16 @@ function renderCart() {
       <h2>${tr('Чаевые бариста','Tip your barista')}</h2>
       <div class="tips">${tips}</div>
       <div class="grand-total"><span>${tr('Итого','Total')}</span><div>${money(sum)}<small>${estimate(sum)}</small></div></div>
-      <p>${cafe.demo ? tr('Демо: деньги не списываются.', 'Demo: no funds will be transferred.')
-        : unit() === 'TAZ' ? tr('Только Zcash Testnet. Используйте TAZ, не отправляйте ZEC.', 'Zcash Testnet only. Use TAZ, never send ZEC.')
-        : tr('Курс фиксируется после создания счёта. Проверьте сумму перед оплатой.', 'The rate locks when your invoice is issued. Check the amount before paying.')}</p>
+      <p>${tr('Курс фиксируется при создании счёта.', 'The rate locks when your invoice is issued.')}</p>
     </div>`, `<button class="action" data-checkout>${tr('Получить счёт','Create invoice')} ${svg('arrow',20)}</button>`);
 }
 
 // A receipt is a server snapshot; do not recompute totals, codes, QR data or payment links.
-function receipt(o) {
+function receipt(o, paid = false) {
   const fiat = v => money(v, o.fiat || cafe.fiat);
   const line = (name, amount) => `<div><span>${name}</span><b>${amount}</b></div>`;
   return `<section class="receipt" aria-label="${tr('Чек', 'Receipt')}">
+    <h2>${paid ? tr('Чек заказа','Receipt') : tr('Состав заказа','Order details')}</h2>
     ${o.items.map(m => line(`${label(m.name)} × ${m.qty}`, fiat(m.price_fiat * m.qty))).join('')}
     ${o.tip_fiat ? line(tr('Чаевые','Tip'), fiat(o.tip_fiat)) : ''}
     ${line(tr('Итого', 'Total'), fiat(o.total_fiat))}
@@ -325,6 +340,9 @@ function receipt(o) {
 }
 
 function qrPanel(o, enabled) {
+  if (live() && paymentStale) return `<div class="message" role="status">${svg('clock',38)}
+    <h2>${tr('Проверяем статус счёта', 'Checking invoice status')}</h2>
+    <p>${tr('Пока не отправляйте платёж. Счёт обновится автоматически.', 'Please do not pay yet. This invoice will update automatically.')}</p></div>`;
   if (!enabled) {
     if (confirming()) {
       const min = Math.max(1, Number(o.min_conf) || 1);
@@ -335,6 +353,11 @@ function qrPanel(o, enabled) {
         <p>${tr('Подтверждения','Confirmations')}: ${n} / ${min}<br>${tr('Не отправляйте платёж повторно.', 'Do not send a second payment.')}</p>
       </div>`;
     }
+    if (live() && !cafe.demo && remainingTime() > 0 && !hasQr(o)) {
+      return `<div class="message" role="status">${svg('clock', 30)}
+        <h2>${tr('Касса проверяет сеть', 'The till is checking the network')}</h2>
+        <p>${tr('QR появится после синхронизации.', 'The QR will appear after synchronization.')}</p></div>`;
+    }
     const partial = Number(o.seen_zec) > 0;
     return `<div class="message" role="status">${svg('alert',38)}
       <h2>${o.status === 'cancelled' ? tr('Заказ отменён', 'Order cancelled') : tr('Счёт истёк','Invoice expired')}</h2>
@@ -344,12 +367,13 @@ function qrPanel(o, enabled) {
     </div>`;
   }
   // A mock provider must not present a scannable address even if the server has one.
-  if (cafe.demo) return `<div class="message" role="status">${svg('flask', 38)}
-    <p>${tr('Демо. Не отправляйте средства.', 'Demo only. Do not send funds.')}</p></div>`;
+  if (cafe.demo) return `<div class="message" role="status">${ui3d('shield', 'demo-coin')}
+    <h2>${tr('Счёт готов к оплате', 'Invoice ready')}</h2>
+    <p>${tr('Нажмите кнопку ниже для подтверждения заказа.', 'Tap below to confirm your order.')}</p></div>`;
   return `<div class="qr-panel">
     <div class="qr"><img class="code" src="${esc(o.qr)}" alt="${tr('QR-код оплаты ZIP-321','ZIP-321 payment QR code')}"></div>
-    <p>${unit() === 'TAZ' ? tr('Только тестовая сеть Zcash. Не отправляйте ZEC.', 'Zcash Testnet only. Do not send ZEC.')
-      : tr('Сканируйте в Zcash-кошельке.', 'Scan with a Zcash wallet.')}</p>
+    <p>${unit() === 'TAZ' ? tr('Сканируйте кошельком Zcash (TAZ).', 'Scan with a Zcash TAZ wallet.')
+      : tr('Сканируйте кошельком Zcash.', 'Scan with a Zcash wallet.')}</p>
     ${selfOrder && o.memo ? `<button data-copy="${esc(o.memo)}">${svg('copy', 16)} ${tr('Скопировать memo', 'Copy memo')}</button>` : ''}
   </div>`;
 }
@@ -357,13 +381,13 @@ function qrPanel(o, enabled) {
 function renderInvoice() {
   const o = order;
   const partial = o.phase === 'underpaid';
-  const enabled = live() && !confirming() && remainingTime() > 0;
+  const enabled = live() && !paymentStale && !confirming() && remainingTime() > 0 && (cafe.demo || hasQr(o));
   const title = partial ? tr('Осталось доплатить','Balance due')
     : enabled ? tr('К оплате', 'Amount due') : tr('Сумма счёта','Invoice amount');
   let dock = '';
   if (selfOrder) {
     if (!live()) dock = `<button class="action" data-new>${tr('Новый заказ', 'New order')}</button>`;
-    else if (enabled && cafe.demo) dock = `<button class="action" data-sim>${svg('flask', 19)} ${tr('Демо: я оплатил','Simulate payment')}</button>`;
+    else if (enabled && cafe.demo) dock = `<button class="action" data-sim>${svg('wallet', 19)} ${tr('Оплатить заказ','Pay order')}</button>`;
     else if (enabled && /^zcash:/i.test(o.payment_uri)) {
       // Telegram's WebView may block custom schemes. Always offer an exact ZIP-321 copy.
       dock = tg?.initData
@@ -374,10 +398,11 @@ function renderInvoice() {
   }
   screen(selfOrder ? 'pay' : 'billing', `${header()}<div class="invoice">
     <section class="invoice-main">
-      <div class="eyebrow">${tr('Заказ', 'Order')} ${esc(o.code)}
+      <div class="invoice-meta"><span>${tr('Счёт', 'Invoice')} <b>${esc(o.code)}</b></span>
         ${enabled ? `<span class="deadline">${svg('clock',16)} <span data-cd>${clock()}</span></span>` : ''}</div>
       <p>${title}</p>
       <h1>${esc(partial ? o.remaining_zec : o.amount_zec)} <em>${unit()}</em></h1>
+      <p class="invoice-fiat">${money(partial ? o.remaining_fiat : o.total_fiat, o.fiat || cafe.fiat)}</p>
       ${partial ? `<p>${tr('Получено','Received')}: ${esc(o.seen_zec)} ${unit()}</p>` : ''}
     </section>
     ${qrPanel(o, enabled)}
@@ -388,19 +413,18 @@ function renderInvoice() {
 function renderPaid(fresh) {
   const o = order;
   const list = o.items.map(i => ({ ...i, category: menu.find(m => m.id === i.item_id)?.category }));
-  const hero = list.find(m => m.category !== 'Еда') || list[0];
-  const prompt = cafe.demo ? tr('Демонстрационный заказ. Деньги не списаны.', 'Demo order. No funds were transferred.')
-    : o.phase === 'paid_late'
+  const hero = list.find(m => m.category !== 'Еда') || list[0] || {};
+  const prompt = o.phase === 'paid_late'
     ? tr('Платёж поступил после срока. Уточните заказ у баристы.', 'Payment arrived late. Check with your barista.')
     : tr('Покажите код баристе.', 'Show the code to your barista.');
   screen(selfOrder ? 'ready' : 'payment-success', `${header()}
     <div class="settled">
-      <section class="feature">${product(hero, fresh ? 'brew' : 'ready')}</section>
+      <section class="feature">${snow(16, 'dark')}${product(hero, fresh ? 'brew' : 'ready')}</section>
       <section class="thanks" role="status">
-        <div class="eyebrow">${svg('check',20)} ${cafe.demo ? tr('Демо · Оплачено', 'Demo · Paid') : tr('Оплачено', 'Paid')} · ${esc(o.amount_zec)} ${unit()}</div>
-        <h1>${esc(o.code)}</h1>
+        <div class="eyebrow">${svg('check',20)} ${tr('Оплачено', 'Paid')}</div>
+        <h1 aria-label="${tr('Код заказа','Order code')} ${esc(o.code)}">${esc(o.code)}</h1>
         <p>${prompt}</p>
-        ${selfOrder ? receipt(o) : ''}
+        ${selfOrder ? receipt(o, true) : ''}
       </section>
     </div>`, selfOrder ? `<button class="action" data-new>${tr('Заказать ещё','Order again')} ${svg('arrow',20)}</button>` : '');
 }
@@ -415,9 +439,12 @@ function remember(o) {
 }
 
 const orderPath = (action = '') => `/orders/${encode(saved.code)}${action}`;
-function accept(o, force = false) {
+function accept(o, force = false, generation = visibilityGeneration) {
+  const stale = !!o && o.status === 'pending' && (generation !== visibilityGeneration || document.hidden || navigator.onLine === false);
+  force ||= paymentStale !== stale;
+  paymentStale = stale;
   const signature = JSON.stringify([o?.code, o?.status, o?.phase, o?.confirmations, o?.remaining_zec,
-    o?.expires_at, cafe, !o && menu, !o && rate]);
+    o?.expires_at, hasQr(o), o?.payment_uri, cafe, !o && menu, !o && rate]);
   const changed = lastSignature !== signature;
   const fresh = o?.status === 'paid' && (order?.status !== 'paid' || order.code !== o.code);
   order = o;
@@ -443,15 +470,16 @@ function schedule() {
 async function poll() {
   if (document.hidden || polling || busy || (selfOrder && !saved)) return;
   polling = true;
-  const active = saved, snapshot = order;
+  const active = saved, snapshot = order, generation = visibilityGeneration;
   try {
     if (selfOrder) {
       const result = await api(orderPath());
       // A response started before a fresh simulation must not bring back the old QR.
-      if (active !== saved || busy || order !== snapshot || result.code !== active.code) return;
+      if (generation !== visibilityGeneration || active !== saved || busy || order !== snapshot || result.code !== active.code) return;
       accept(result);
     } else {
       const data = await api('/display');
+      if (generation !== visibilityGeneration) return;
       ({ cafe, menu, rate } = data);
       accept(data.order);
     }
@@ -460,22 +488,27 @@ async function poll() {
     if (active !== saved || busy || (selfOrder && order !== snapshot)) return;
     if (err.status === 403) renderError(403);
     else if (selfOrder && err.status === 404) { remember(null); accept(null, true); }
-    else notice(true);
-  } finally { polling = false; schedule(); }
+    else { suspendPayment(); notice(true); }
+  } finally {
+    polling = false;
+    if (generation !== visibilityGeneration && !document.hidden && !busy && step !== 'error') void poll();
+    else schedule();
+  }
 }
 
 async function boot() {
   if (!TOKEN) return renderError();
+  const generation = visibilityGeneration;
   try {
     const data = await api('/display');
     ({ cafe, menu, rate } = data);
     if (!selfOrder) {
-      accept(data.order, true);
+      accept(data.order, true, generation);
     } else {
       // Never adopt another customer's order from the public countertop feed.
       try { saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch { saved = null; }
       if (typeof saved?.code === 'string' && typeof saved.key === 'string') {
-        try { accept(await api(orderPath()), true); }
+        try { accept(await api(orderPath()), true, generation); }
         catch (err) {
           if (err.status !== 404) throw err;
           remember(null);
@@ -489,9 +522,10 @@ async function boot() {
 }
 
 async function submit(simulate) {
-  if (busy || (simulate && (!cafe.demo || !live() || confirming() || !remainingTime()))) return;
+  if (busy || (simulate && (!cafe.demo || !live() || paymentStale || confirming() || !remainingTime()))) return;
   if (!simulate && (step !== 'cart' || !cart.size)) return;
   busy = true;
+  const generation = visibilityGeneration;
   syncTelegram();
   app.setAttribute('aria-busy','true');
   app.querySelectorAll('button').forEach(b => { b.disabled = true; });
@@ -503,11 +537,11 @@ async function submit(simulate) {
     });
     if (!o?.code || (!simulate && !o.key)) throw new Error();
     if (!simulate) { remember(o); cart.clear(); }
-    accept(o, true);
+    accept(o, true, generation);
     notice(false);
   } catch (err) {
     if (err.status === 403) return renderError(403);
-    if (simulate) renderInvoice(); else renderCart();
+    if (simulate) { suspendPayment(); notice(true); } else renderCart();
     toast(err.status === 429
       ? tr('Слишком много заказов. Обратитесь к баристе.', 'Too many orders. Ask your barista.')
       : err.status === 400
@@ -531,7 +565,10 @@ document.addEventListener('click', async e => {
     if (step === 'menu') return renderMenu();
     if (step === 'cart') return renderCart();
     if (step === 'showcase') return showcase();
-    return accept(order, true);
+    // Translation is a repaint, not a fresh server snapshot.
+    if (order?.status === 'paid') return renderPaid(false);
+    if (order) return renderInvoice();
+    return accept(null, true);
   }
   if (b.matches('[data-prev]')) return advance(-1);
   if (b.matches('[data-next]')) return advance(1);
@@ -599,7 +636,15 @@ function tick() {
 
 setInterval(tick, 1000);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && step && step !== 'error') { tick(); if (!selfOrder || live()) poll(); }
+  ++visibilityGeneration;
+  if (step && step !== 'error') {
+    suspendPayment();
+    if (!document.hidden && (!selfOrder || live())) void poll();
+  }
+});
+window.addEventListener('offline', () => { ++visibilityGeneration; suspendPayment(); });
+window.addEventListener('online', () => {
+  if (!document.hidden && step && step !== 'error' && (!selfOrder || live())) void poll();
 });
 motion.addEventListener('change', () => {
   if (motion.matches && step === 'showcase') { paused = true; showcase(); }

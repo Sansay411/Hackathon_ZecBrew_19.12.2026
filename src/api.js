@@ -95,6 +95,7 @@ const startOfDay = () => {
 
 export async function withQr(order) {
   if (!order) return order;
+  if (!order.payment_uri) return { ...order, qr: null };
   const qr = await QRCode.toDataURL(order.payment_uri, { margin: 1, width: 560, errorCorrectionLevel: 'Q' });
   return { ...order, qr };
 }
@@ -182,6 +183,7 @@ export function createApi({ cafe, config, watcher, rates }) {
       provider: config.zcash.provider,
       lightwalletd: req.role === 'owner' && config.zcash.provider === 'devtool' ? config.zcash.lightwalletd : null,
       minConf: config.zcash.minConf,
+      paymentReady: cafe.paymentAvailable(),
       lastSyncAt: watcher.status.lastSyncAt ?? null,
       tip: watcher.status.tip ?? null,
       lastError: watcher.status.lastError ? 'Нет синхронизации с сетью' : null,

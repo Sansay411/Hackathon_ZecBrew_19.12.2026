@@ -24,10 +24,11 @@ const nowIso = () => new Date().toISOString();
  *          'unmatched' — с платежом, который не удалось привязать ни к одному заказу.
  */
 export class CafeService extends EventEmitter {
-  constructor({ db, rates, config, allocator }) {
+  constructor({ db, rates, config, allocator, paymentReady }) {
     super();
     this.db = db;
     this.rates = rates;
+    this.paymentReady = paymentReady;
     this.config = config;
     this.provider = config.zcash.provider ?? 'mock';
     this.network = config.zcash.network ?? 'test';
@@ -119,6 +120,14 @@ export class CafeService extends EventEmitter {
     }
   }
 
+  paymentAvailable() {
+    return this.provider !== 'devtool' || !this.paymentReady || this.paymentReady() === true;
+  }
+
+  #ensurePaymentReady() {
+    if (!this.paymentAvailable()) throw new HttpError(503, 'Касса сверяется с сетью. Не оплачивайте счёт, пока не появится QR.');
+  }
+
   // ---------- Заказы ----------
   async createOrder({ items, baristaId = null, chatId = null, tipFiat = 0, source = 'till' }) {
     if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'Пустой заказ');
@@ -138,13 +147,17 @@ export class CafeService extends EventEmitter {
     if (tip < 0 || tip > total / 2) throw new HttpError(400, 'Чаевые: от 0 до 50% чека');
     total += tip;
     if (!['till', 'self'].includes(source)) throw new HttpError(400, 'source: till | self');
+    this.#ensurePaymentReady();
+    // Курс фиксируется в счёте на всё время его жизни: клиент платит ровно то, что на QR.
+    const { rate, market = rate, source: rateSource, at = null } = await this.rates.get();
+    const amountZat = zatFromFiat(total, rate);
+
+    this.#ensurePaymentReady();
     // Без нового проверенного receiver нет счёта. Нельзя тихо откатиться к общему адресу.
     const address = this.allocator ? await this.allocator.next() : this.config.zcash.address;
     if (!address) throw new HttpError(500, 'Не задан ZCASH_ADDRESS');
 
-    // Курс фиксируется в счёте на всё время его жизни: клиент платит ровно то, что на QR.
-    const { rate, market = rate, source: rateSource, at = null } = await this.rates.get();
-    const amountZat = zatFromFiat(total, rate);
+    this.#ensurePaymentReady();
     const code = genCode();
     const memo = `${this.config.cafeName} ${code}`;
     const created = new Date();
@@ -181,7 +194,7 @@ export class CafeService extends EventEmitter {
       .prepare('SELECT txid, pool, zat, memo, match, confirmations, height, seen_at FROM payments WHERE active = 1 AND order_id = ? ORDER BY id')
       .all(o.id)
       .map((p) => ({ ...p, zec: formatZec(p.zat) }));
-    return decorate(o, this.config);
+    return decorate(o, this.config, this.paymentAvailable());
   }
 
   getOrderByCode(code) {
@@ -197,7 +210,7 @@ export class CafeService extends EventEmitter {
     if (since) { where.push('created_at >= ?'); args.push(since); }
     const sql = `SELECT * FROM orders ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
                  ORDER BY id DESC LIMIT ?`;
-    return this.db.prepare(sql).all(...args, Math.min(Number(limit) || 50, 500)).map((o) => decorate(o, this.config));
+    return this.db.prepare(sql).all(...args, Math.min(Number(limit) || 50, 500)).map((o) => decorate(o, this.config, this.paymentAvailable()));
   }
 
   invalidateSnapshot() {
@@ -374,7 +387,7 @@ export class CafeService extends EventEmitter {
     const payments = this.db
       .prepare(`SELECT * ${base} ORDER BY paid_at DESC`)
       .all(...args)
-      .map((o) => decorate(o, this.config));
+      .map((o) => decorate(o, this.config, this.paymentAvailable()));
     // Требуют внимания бухгалтера: деньги пришли, но не туда или не столько.
     const attention = this.db
       .prepare(
@@ -385,7 +398,7 @@ export class CafeService extends EventEmitter {
          ORDER BY id DESC`,
       )
       .all(...args)
-      .map((o) => decorate(o, this.config));
+      .map((o) => decorate(o, this.config, this.paymentAvailable()));
     const unmatched = this.listPayments({ since: from, unmatchedOnly: true });
     // Сумма курсовых разниц: ZEC по курсу на момент зачисления минус сумма чеков.
     const fxDiff = payments.reduce((acc, p) => acc + (p.fx_diff_fiat ?? 0), 0);
@@ -418,10 +431,12 @@ export function phaseOf(o, tol = 0) {
 /** Фиатный эквивалент суммы в zat по курсу счёта. */
 export const fiatOf = (zat, rate) => Math.round((zat / 1e8) * rate * 100) / 100;
 
-function decorate(o, config) {
+function decorate(o, config, paymentReady = true) {
   const tol = config.zcash.toleranceZat || 0;
   const seen = o.seen_zat || 0;
   const phase = phaseOf(o, tol);
+  const payable = paymentReady && (config.zcash.provider !== 'devtool' ||
+    (['awaiting', 'underpaid'].includes(phase) && Date.parse(o.expires_at) > Date.now()));
   // Остаток и переплата — в ZEC относительно суммы счёта; фиат показываем по зафиксированному курсу.
   const remaining = phase === 'confirming' ? 0 : Math.max(0, o.amount_zat - seen);
   const over = Math.max(0, (o.status === 'paid' ? o.received_zat || 0 : seen) - o.amount_zat);
@@ -443,12 +458,13 @@ function decorate(o, config) {
     paid_value_fiat: paidValue,
     fx_diff_fiat: paidValue == null ? null : Math.round((paidValue - o.total_fiat) * 100) / 100,
     min_conf: config.zcash.minConf,
-    payment_uri: buildPaymentUri({
+    payment_ready: paymentReady,
+    payment_uri: payable ? buildPaymentUri({
       address: o.address,
       amountZat: remaining || o.amount_zat,
       memo: o.memo,
       label: config.cafeName,
-    }),
+    }) : null,
   };
 }
 

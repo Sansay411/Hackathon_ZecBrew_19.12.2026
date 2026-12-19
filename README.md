@@ -73,9 +73,10 @@ After settlement, open a second clean terminal in the project directory and run 
 
 **Optional Telegram integration.** This is a persistent Node service. Never connect it to the Serverless preview bot.
 
-1. Copy `env.example` to a private `.env` only on first setup. Configure a dedicated `BOT_TOKEN`, `OWNER_TG_IDS`, a public HTTPS `PUBLIC_URL` and `DEV_AUTH=0`. Choose the provider explicitly and use a distinct `DB_PATH` for each authentication mode, provider and network.
-2. Run `npm start`. In private chat, `/start` opens the guest or staff flow. For authorized staff, `/screen` provides the table QR and the private counter display. Only share the table QR with customers.
-3. Upgrading from an older shared-token build? The owner should select **Сменить ссылки** once and reprint the table QR.
+1. On a persistent Node host, serve the Mini App and its API at the same public HTTPS origin (set `PUBLIC_URL` to the origin, with no path). Terminate TLS at the host or reverse proxy, and keep the raw Node port private. Configure a separate bot's `BOT_TOKEN`, `OWNER_TG_IDS` and `DEV_AUTH=0` privately. Do not expose local role switching. Use a distinct `DB_PATH` for each authentication mode, provider and network.
+2. For TAZ, configure a view-only wallet and run the testnet preflight and launcher above on that host (`PAYMENT_PROVIDER=devtool`, `ZCASH_NETWORK=test`). Only the buyer's separate wallet signs and sends. A `mock` deployment stays a simulation, even though it opens in Telegram.
+3. In a private chat with the Node bot, `/start` opens the guest or staff flow. `/order` gets the current self-order link and includes a browser fallback. Staff `/screen` provides the table QR and a separate private counter display. Share only the table QR with customers. A wallet link may need to be copied out of Telegram or scanned from a second screen. Use the current QR in the Mini App; an older chat photo can keep showing an outdated invoice.
+4. Upgrading from an older shared-token build? The owner should select **Сменить ссылки** once and reprint the table QR.
 
 For the separate Serverless preview, `npm run tg:build` prepares the bundle locally without publishing it.
 

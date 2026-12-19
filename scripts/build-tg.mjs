@@ -17,7 +17,7 @@ const outputs = new Map();
 const html = (await readFile(join(web, 'index.html'), 'utf8'))
   .replace(/\s*<script type="importmap">[\s\S]*?<\/script>/, '')
   .replace(/\s*<script type="module" src="\/scene3d\.js"><\/script>/, '')
-  .replace('<title>ZecBrew — касса</title>', '<title>ZecBrew · Кофейня</title>\n  <meta name="description" content="Меню ZecBrew: кофе и десерты. Открой кофейню в Telegram." />');
+  .replace('<title>ZecBrew · Кофейня</title>', '<title>ZecBrew · Кофейня</title>\n  <meta name="description" content="Меню ZecBrew: зимний кофе и десерты за ZEC в Telegram." />');
 
 
 const built = await build({
@@ -56,8 +56,7 @@ outputs.set('styles.css', Buffer.concat([
 const rev = (name) => createHash('sha256').update(outputs.get(name)).digest('hex').slice(0, 12);
 const release = ['app.js', 'styles.css', 'theme.css'].reduce(
   (page, name) => page.replace(`"/${name}"`, `"/${name}?v=${rev(name)}"`),
-  html.replace('content="#161514"', 'content="#f5f5f7"').replace('</head>',
-    '  <link rel="preload" href="/assets/golos-text-coffee.woff2" as="font" type="font/woff2" crossorigin />\n' +
+  html.replace('</head>',
     '  <link rel="stylesheet" data-zb-site href="/site.css?v=' + rev('site.css') + '" />\n</head>'),
 );
 outputs.set('index.html', release);
@@ -65,9 +64,10 @@ outputs.set('index.html', release);
 // Explicit public asset directories only; ignore prompts, unpublished avatar
 // drafts and symlinks. No .env files, databases, user exports or source maps.
 for (const [dir, pattern] of [
-  ['assets', /^(?:(?:favicon|icon-192|icon-512|logo)\.png|brand(?:-mark)?\.svg|zecbrew-start\.mp4|zecbrew-coffee-start\.mp4|zecbrew-start-coffee-v2\.mp4|zecbrew-start-amber\.mp4|zecbrew-start-v11\.mp4|zecpay\.(?:webp|mp4)|zecbrew-winter\.webp|zecbrew-coffee\.webp|golos-text-coffee\.woff2|golos-text-ofl\.txt)$/],
+  ['assets', /^(?:(?:favicon|icon-192|icon-512|logo)\.png|brand(?:-mark|-light)?\.svg|hero-(?:winter|pour)\.webp|zecbrew-start\.mp4|zecbrew-coffee-start\.mp4|zecbrew-start-coffee-v2\.mp4|zecbrew-start-amber\.mp4|zecbrew-start-v11\.mp4|zecpay\.(?:webp|mp4)|zecbrew-winter\.webp|zecbrew-coffee\.webp|golos-text-coffee\.woff2|golos-text-ofl\.txt)$/],
   ['assets/3d', /^[a-z0-9_-]+\.webp$/],
   ['assets/fx', /^[a-z0-9_-]+\.webp$/],
+  ['assets/fonts', /^[a-z0-9_-]+\.woff2$/],
 ]) {
   const folder = join(web, dir);
   if (!(await lstat(folder)).isDirectory()) throw new Error('Unexpected asset directory');
@@ -119,7 +119,7 @@ for (const model of studioModels) {
 async function checkOutput(folder, prefix = '') {
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     const key = prefix + entry.name;
-    if (entry.isDirectory() && ['assets', 'assets/3d', 'assets/fx'].includes(key)) {
+    if (entry.isDirectory() && ['assets', 'assets/3d', 'assets/fx', 'assets/fonts'].includes(key)) {
       await checkOutput(join(folder, entry.name), key + '/');
     } else if (!entry.isFile() || !outputs.has(key) || (await lstat(join(folder, entry.name))).nlink !== 1) {
       throw new Error('Unexpected file in the Telegram build cache: ' + key);

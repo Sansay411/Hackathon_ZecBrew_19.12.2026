@@ -1,223 +1,535 @@
-/* Telegram coffee counter. Keep all selectors out of the local Express till. */
+/* ZecBrew Winter Atelier — Telegram Mini App Menu
+ * Light warm alabaster canvas (#F7F3EC), deep pine hero banner with drifting
+ * snow, circular photoreal categories (Ref 5), airy specialty cards (Ref 2/3/4),
+ * and a frosted capsule bottom dock. */
+
+.zb-cloud {
+  background: #f4f1ec;
+  --sheet: #f4f1ec;
+  --paper: #ffffff;
+  --podium: #f0ece5;
+  --text: #141210;
+  --muted: #68625b;
+  --faint: #8e877e;
+  --line: rgba(20, 18, 16, 0.08);
+  --line-2: rgba(20, 18, 16, 0.14);
+  --sand: #f0ece5;
+  --sage: #e8ece9;
+  --green: #0e1e17;
+  --green-2: #152b22;
+  --ochre: #9f6000;
+  --zb-amber: #f5a623;
+  --zb-amber-2: #ffbe4f;
+  --display: "Unbounded", "Onest", sans-serif;
+  --font: "Onest", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --sans: var(--font);
+  --mono-font: "JetBrains Mono", ui-monospace, monospace;
+  transition: background-color 220ms ease;
+}
+
+/* Hide vertical/horizontal scrollbar tracks cleanly in Telegram Desktop & mobile WebViews */
+html.zb-cloud,
+html.zb-cloud body,
+.zb-cloud #app,
+.zb-cloud .drink-main,
+.zb-cloud #basket .pos-cart,
+.zb-cloud .v11-categories,
+.zb-cloud .v11-cart-lines {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+html.zb-cloud::-webkit-scrollbar,
+html.zb-cloud body::-webkit-scrollbar,
+.zb-cloud #app::-webkit-scrollbar,
+.zb-cloud .drink-main::-webkit-scrollbar,
+.zb-cloud #basket .pos-cart::-webkit-scrollbar,
+.zb-cloud .v11-categories::-webkit-scrollbar,
+.zb-cloud .v11-cart-lines::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+html.zb-cloud body { transition: background-color 220ms ease; }
+.zb-cloud body.on-invoice { background: #090b0d; color: #fff6e6; }
+.zb-cloud body.on-invoice #workspace { display: none; }
+.zb-cloud body.on-invoice .zb-ambient-snow .zb-flake {
+  background: radial-gradient(circle, rgba(255, 246, 230, 0.72) 0%, rgba(255, 246, 230, 0.08) 70%, transparent 100%);
+  opacity: 0.24;
+}
+.zb-cloud body.on-invoice .zb-ambient-snow .zb-flake.is-crystal {
+  background: none;
+  color: rgba(255, 246, 230, 0.28);
+}
+
 .zb-cloud .v11-menu,
 .zb-cloud #coffeedock.has-nav,
 .zb-cloud #workspace {
-  --counter-ink: #191b20;
-  --counter-secondary: #61646c;
-  --counter-tint: #ededf0;
-  --counter-paper: #fff;
-  --counter-accent: #f2bb45;
+  --counter-ink: #181411;
+  --counter-secondary: #6c5f54;
+  --counter-tint: #eee6d9;
+  --counter-paper: #fffdf9;
+  --counter-accent: #ffb544;
+  --counter-pine: #0f221a;
   color: var(--counter-ink);
 }
-.zb-cloud #workspace .menu-chain {
-  display: inline-flex; align-items: center; gap: 4px;
-  font: 660 13px/1.1 var(--font); letter-spacing: -.025em; white-space: nowrap;
+
+/* Desktop Telegram Mini App: centered single-column shell with no phantom cart rail */
+.zb-cloud #workspace {
+  width: min(100% - 2 * var(--edge), 1180px);
+  max-width: 1180px;
+  margin-inline: auto;
+  border-bottom: 1px solid var(--line);
+  background: rgba(244, 241, 236, 0.92);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  padding: 12px 0;
+  margin-bottom: 14px;
 }
-.zb-cloud #workspace .menu-chain img { object-fit: contain; width: 29px; height: 29px; }
-.zb-cloud #workspace .menu-chain span { color: var(--counter-secondary); font-weight: 520; }
+.zb-cloud.on-pos #app,
+.zb-cloud .on-pos #app,
+.zb-cloud #app {
+  width: min(100% - 2 * var(--edge), 1180px);
+  max-width: 1180px;
+  margin-inline: auto;
+}
+.zb-cloud .pos {
+  display: block;
+  width: 100%;
+  max-width: 1180px;
+  margin-inline: auto;
+}
+.zb-cloud #workspace .menu-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px 5px 6px;
+  border-radius: 999px;
+  background: var(--counter-paper);
+  border: 1px solid var(--line);
+  font: 640 12.5px/1 var(--font);
+  letter-spacing: -.015em;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px -12px rgba(24, 20, 17, 0.2);
+}
+.zb-cloud #workspace .menu-chain img { object-fit: contain; width: 22px; height: 22px; }
+.zb-cloud #workspace .menu-chain span { color: var(--counter-secondary); font-weight: 550; }
+
+/* Compact Winter Hero Banner inside Mini App (Ref 4 + Ref 5) */
+.zb-cloud .v11-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 24px;
+  min-height: clamp(132px, 34vw, 176px);
+  margin: 2px 0 14px;
+  background: #0f221a;
+  display: flex;
+  align-items: flex-end;
+  box-shadow: 0 18px 38px -22px rgba(9, 21, 16, 0.55);
+}
+.zb-cloud .v11-hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 78% 42%;
+  z-index: 0;
+}
+.zb-cloud .v11-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(96deg, rgba(9, 21, 16, 0.92) 0%, rgba(12, 26, 20, 0.68) 54%, rgba(12, 26, 20, 0.1) 100%);
+  pointer-events: none;
+}
+.zb-cloud .v11-hero .zb-snow { z-index: 2; }
+.zb-cloud .v11-hero-copy {
+  position: relative;
+  z-index: 3;
+  padding: 18px 20px;
+  color: #fff6e6;
+  display: grid;
+  gap: 5px;
+  max-width: 72%;
+}
+.zb-cloud .v11-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffd58e;
+}
+.zb-cloud .v11-hero-copy strong {
+  font: 600 clamp(22px, 5.8vw, 28px)/1.04 var(--display);
+  letter-spacing: -.04em;
+}
+.zb-cloud .v11-hero-copy small {
+  font-size: 12.5px;
+  color: rgba(250, 248, 244, 0.78);
+  line-height: 1.3;
+}
+
+/* Heading + Search */
 .zb-cloud .v11-heading {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 8px; padding: 8px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0 12px;
 }
 .zb-cloud .v11-heading h1 {
-  font: 720 clamp(30px, 8.6vw, 46px)/1.07 var(--display);
-  letter-spacing: -.052em;
+  font: 600 clamp(24px, 6.4vw, 30px)/1.05 var(--display);
+  letter-spacing: -.04em;
 }
 .zb-cloud .v11-heading .v11-search {
-  flex: 0 0 min(51%, 300px);
-  min-height: 46px; gap: 7px; padding: 0 1px 0 13px;
-  border-radius: 30px; border: 1px solid #e6e6e9;
-  color: var(--counter-secondary); background: var(--counter-paper);
-  transition: border-color .16s ease;
+  flex: 0 0 min(56%, 290px);
+  min-height: 44px;
+  gap: 7px;
+  padding: 0 2px 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--counter-secondary);
+  background: var(--counter-paper);
+  box-shadow: 0 6px 18px -12px rgba(24, 20, 17, 0.14);
+  transition: border-color .16s ease, box-shadow .16s ease;
 }
-.zb-cloud .v11-heading .v11-search input { font: 500 16px/1.2 var(--font); color: var(--counter-ink); }
-.zb-cloud .v11-heading .v11-search input::placeholder { color: var(--counter-secondary); font-size: 14px; }
-.zb-cloud .v11-heading .v11-search:focus-within { border-color: var(--counter-ink); }
-.zb-cloud .v11-heading .v11-search [data-clear-search] { width: 44px; height: 44px; color: var(--counter-ink); border-radius: 50%; }
-.zb-cloud .v11-menu :focus-visible { outline: 2px solid var(--counter-ink); outline-offset: -3px; }
+.zb-cloud .v11-heading .v11-search input {
+  font: 500 15px/1.2 var(--font);
+  color: var(--counter-ink);
+  width: 100%;
+  min-width: 0;
+}
+.zb-cloud .v11-heading .v11-search input::placeholder { color: var(--counter-secondary); font-size: 13.5px; }
+.zb-cloud .v11-heading .v11-search:focus-within { border-color: var(--counter-ink); box-shadow: 0 0 0 3px rgba(255, 181, 68, 0.22); }
+.zb-cloud .v11-heading .v11-search [data-clear-search] { width: 40px; height: 40px; color: var(--counter-ink); border-radius: 50%; }
+.zb-cloud .v11-menu :focus-visible { outline: 2px solid var(--counter-ink); outline-offset: -2px; }
 .zb-cloud .v11-heading .v11-search input:focus-visible { outline: none; }
 
-/* One small row instead of a second gallery repeating the same product photos. */
+/* Circular Category Rail (Ref 5) */
 .zb-cloud .v11-categories {
-  display: flex; align-items: center; gap: clamp(2px, .7vw, 8px);
-  flex-wrap: wrap; margin-bottom: clamp(12px, 3.4vw, 20px);
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(10px, 3vw, 18px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin-bottom: clamp(12px, 3.2vw, 18px);
+  padding: 2px 2px 6px;
 }
+.zb-cloud .v11-categories::-webkit-scrollbar { display: none; }
 .zb-cloud .v11-deck { display: contents; }
 .zb-cloud .v11-categories [data-cat] {
-  flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center;
-  min-height: 44px; min-width: 44px; padding: 0 clamp(5px, 1.5vw, 16px);
-  gap: 4px; white-space: nowrap; border-radius: 99px;
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  min-width: 62px;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
   color: var(--counter-secondary);
-  font: 570 clamp(13px, 3.45vw, 16px)/1.2 var(--font);
-  letter-spacing: -.018em;
-  transition: color .16s ease, background-color .16s ease, transform .15s ease;
+  font: 560 12px/1.15 var(--font);
+  letter-spacing: -.01em;
+  white-space: nowrap;
+  transition: color .16s ease, transform .14s ease;
 }
+.zb-cloud .v11-cat-circle {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding: 7px;
+  background: var(--podium);
+  border: 2px solid transparent;
+  transition: background .18s ease, border-color .18s ease, box-shadow .18s ease, transform .16s ease;
+}
+.zb-cloud .v11-cat-circle img { width: 100%; height: 100%; object-fit: contain; }
 .zb-cloud .v11-categories [data-cat][aria-pressed=true] {
-  color: #fff; background: var(--counter-ink);
+  color: var(--counter-ink);
+  font-weight: 680;
 }
-.zb-cloud .v11-categories [data-cat][aria-pressed=true]:focus-visible { outline-color: #fff; }
-.zb-cloud .v11-categories [data-cat]:active { transform: scale(.964); }
+.zb-cloud .v11-categories [data-cat][aria-pressed=true] .v11-cat-circle {
+  background: var(--counter-ink);
+  border-color: var(--counter-accent);
+  box-shadow: 0 10px 20px -10px rgba(18, 14, 10, 0.45);
+}
+.zb-cloud .v11-categories [data-cat]:active .v11-cat-circle { transform: scale(.93); }
+
 .zb-cloud .v11-catalog-head h2:not(.sr) {
-  font: 580 14px/1.3 var(--font); color: var(--counter-secondary);
-  margin: 0 0 12px 3px; letter-spacing: -.012em;
+  font: 600 13.5px/1.3 var(--font);
+  color: var(--counter-secondary);
+  margin: 0 0 10px 2px;
+}
+
+/* Specialty Menu Grid (Ref 2/3/4) */
+.zb-cloud .v11-menu {
+  padding-bottom: 108px;
 }
 .zb-cloud .v11-menu .grid {
-  --art: clamp(115px, 36vw, 194px);
-  gap: clamp(9px, 2.9vw, 17px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(10px, 2vw, 18px);
+}
+@media (min-width: 640px) {
+  .zb-cloud .v11-menu .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 960px) {
+  .zb-cloud .v11-menu .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .zb-cloud .v11-menu .menu-card {
-  --rim: clamp(10px, 3.2vw, 17px);
-  border-radius: clamp(20px, 5.9vw, 27px);
+  --rim: clamp(10px, 2.5vw, 14px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
   background: var(--counter-paper);
-  box-shadow: none;
-  transition: box-shadow .2s ease;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color .18s ease, transform .18s var(--out);
 }
-.zb-cloud .v11-menu .menu-card .menu-discover { border-radius: inherit; }
+.zb-cloud .v11-menu .menu-card.in {
+  border-color: var(--zb-amber);
+}
+.zb-cloud .v11-menu .menu-card .menu-discover {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex: 1 1 auto;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  border-radius: 20px 20px 0 0;
+  padding: 8px 8px 0;
+}
 .zb-cloud .v11-menu .menu-card .art {
-  background: transparent; padding: 6px 5px 0; border-radius: inherit;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1.06;
+  height: auto;
+  overflow: hidden;
+  background: var(--podium);
+  padding: 10px;
+  border-radius: 14px;
 }
-.zb-cloud .v11-menu .menu-card .art img { transform: none; }
+.zb-cloud .v11-menu .menu-card .art > [data-model],
+.zb-cloud .v11-menu .menu-card .art > span,
+.zb-cloud .v11-menu .menu-card .art > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.zb-cloud .v11-menu .menu-card .art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform: none;
+}
 .zb-cloud .v11-menu .menu-card .name {
-  font: 650 clamp(15px,4.2vw,19px)/1.19 var(--font);
-  letter-spacing: -.028em; color: var(--counter-ink);
-  padding: 1px var(--rim) 0; min-height: 21px;
+  display: block;
+  width: 100%;
+  font: 650 clamp(14.5px, 1.35vw, 16.5px)/1.22 var(--font);
+  letter-spacing: -.02em;
+  color: var(--counter-ink);
+  padding: 10px 4px 2px;
+  min-height: 22px;
 }
 .zb-cloud .v11-menu .item-order {
-  min-height: 48px; padding: 0 calc(var(--rim) - 4px) 7px;
+  position: relative;
+  z-index: 2;
+  min-height: 48px;
+  padding: 0 8px 8px;
 }
 .zb-cloud .v11-menu .item-order .quick-add {
-  display: flex; flex-direction: row; align-items: center; justify-content: space-between;
-  width: 100%; min-height: 44px; gap: 3px;
-  padding: 0 1px 0 4px; border-radius: 22px;
-  color: var(--counter-secondary); background: transparent; transition: none;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 42px;
+  gap: 6px;
+  border: 0;
+  padding: 0 2px 0 6px;
+  border-radius: 999px;
+  color: var(--counter-ink);
+  background: transparent;
 }
 .zb-cloud .v11-menu .v11-price {
-  white-space: nowrap; font-size: clamp(13px, 3.72vw, 16px); font-weight: 580;
+  white-space: nowrap;
+  font-size: clamp(13.5px, 3.7vw, 15.5px);
+  font-weight: 660;
+  color: var(--counter-ink);
 }
 .zb-cloud .v11-menu .v11-add-sign {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  gap: 1px; min-width: 35px; height: 35px; padding: 0 6px;
-  border-radius: 22px;
-  color: var(--counter-ink); background: var(--counter-tint);
-  transition: color .15s ease, background-color .15s ease, transform .15s ease;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 9px;
+  border-radius: 999px;
+  color: var(--counter-ink);
+  background: var(--counter-tint);
+  transition: color .15s ease, background-color .15s ease, transform .14s ease;
 }
-.zb-cloud .v11-menu .v11-add-sign svg { width: 18px; height: 18px; stroke-width: 2.2; }
-.zb-cloud .v11-menu .v11-add-sign [data-item-count] { font-size: 11px; }
-.zb-cloud .v11-menu .menu-card.in .v11-add-sign { background: var(--counter-ink); color: #fff; }
-.zb-cloud .v11-menu .menu-card.in .quick-add:focus-visible { outline-color: var(--counter-ink); }
-.zb-cloud .v11-menu .quick-add:active { transform: none; }
-.zb-cloud .v11-menu .quick-add:active .v11-add-sign { transform: scale(.88); }
+.zb-cloud .v11-menu .v11-add-sign svg { width: 17px; height: 17px; stroke-width: 2.2; }
+.zb-cloud .v11-menu .v11-add-sign [data-item-count] { font-size: 12px; font-weight: 700; }
+.zb-cloud .v11-menu .menu-card.in .v11-add-sign {
+  background: var(--counter-ink);
+  color: var(--zb-amber);
+}
+.zb-cloud .v11-menu .quick-add:active .v11-add-sign { transform: scale(.9); }
 
-/* Floating glass tab rail and an independent 58px shopping button. Never style
-   the invoice CTA here: it borrows #mainbtn while .has-nav is absent. */
+/* Floating Frosted Obsidian Capsule Dock (Ref 5) */
 .zb-cloud #coffeedock.has-nav {
   --rail-size: 58px;
-  /* Static highlights: never re-sample the scrolling catalogue in a WebView. */
-  --rail-color: linear-gradient(165deg, #fff, #fbfbfce8);
-  --rail-shadow: 0 1px 2px rgb(22 24 31 / 4%), 0 8px 23px -6px rgb(22 24 31 / 14%), inset 0 1px 1px #fff;
-  width: min(calc(100% - 2 * var(--edge)), 290px);
-  grid-template-columns: minmax(0, 1fr) var(--rail-size); gap: 10px;
-  padding: 0; min-height: var(--rail-size); align-items: center;
-  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  position: fixed;
+  z-index: 30;
+  bottom: calc(14px + var(--safe-b));
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  width: min(calc(100% - 2 * var(--edge)), 306px);
+  grid-template-columns: minmax(0, 1fr) var(--rail-size);
+  gap: 10px;
+  padding: 0;
+  min-height: var(--rail-size);
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   pointer-events: none;
 }
 .zb-cloud #coffeedock.has-nav #tabbar,
 .zb-cloud #coffeedock.has-nav .main-button[data-cart-toggle] {
   pointer-events: auto;
   box-sizing: border-box;
-  background: var(--rail-color);
-  height: var(--rail-size); min-height: var(--rail-size);
-  border: 1px solid #fff; border-radius: 999px;
-  color: var(--counter-ink); box-shadow: var(--rail-shadow);
+  background: rgba(18, 16, 14, 0.84);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  height: var(--rail-size);
+  min-height: var(--rail-size);
+  border: 1px solid rgba(255, 246, 230, 0.14);
+  border-radius: 999px;
+  color: #fff6e6;
+  box-shadow: 0 20px 44px -18px rgba(0, 0, 0, 0.62);
 }
 .zb-cloud #coffeedock.has-nav #tabbar {
-  display: grid; grid-template-columns: minmax(0, 1.58fr) minmax(0, 1fr);
-  padding: 4px; gap: 2px;
+  position: relative;
+  inset: auto;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.58fr) minmax(0, 1fr);
+  padding: 5px;
+  gap: 2px;
   transition: grid-template-columns .24s var(--out);
 }
 .zb-cloud #coffeedock.has-nav #tabbar[data-active="orders"] {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.58fr);
 }
 .zb-cloud #coffeedock.has-nav #tabbar button {
-  position: relative; display: flex; flex-direction: row; align-items: center; justify-content: center;
-  height: 100%; min-height: 44px; gap: 0; padding: 0;
-  color: var(--counter-secondary); border-radius: 999px;
-  font: 600 14px/1.05 var(--font); letter-spacing: -.022em;
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 44px;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: rgba(255, 246, 230, 0.68);
+  border-radius: 999px;
+  font: 600 13.5px/1.05 var(--font);
   transition: color .17s ease, background-color .2s ease, transform .14s ease;
 }
-.zb-cloud #coffeedock.has-nav #tabbar svg { color: inherit; width: 23px; height: 23px; }
-.zb-cloud #coffeedock.has-nav #tabbar button.on { color: var(--counter-ink); background: var(--counter-tint); }
-.zb-cloud #coffeedock.has-nav #tabbar button.on svg { stroke-width: 2.2; }
-.zb-cloud #coffeedock.has-nav .tab-title { max-width: 0; white-space: nowrap; overflow: hidden; opacity: 0; transition: opacity .16s ease, max-width .22s var(--out), margin .22s var(--out); }
+.zb-cloud #coffeedock.has-nav #tabbar svg { color: inherit; width: 21px; height: 21px; }
+.zb-cloud #coffeedock.has-nav #tabbar button.on {
+  color: #181411;
+  background: #ffb544;
+}
+.zb-cloud #coffeedock.has-nav #tabbar button.on svg { stroke-width: 2.2; color: #181411; }
+.zb-cloud #coffeedock.has-nav .tab-title {
+  max-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity .16s ease, max-width .22s var(--out), margin .22s var(--out);
+}
 .zb-cloud #coffeedock.has-nav .on .tab-title { max-width: 6em; opacity: 1; margin-left: 7px; }
 .zb-cloud #coffeedock.has-nav .main-button[data-cart-toggle] {
-  width: var(--rail-size); padding: 0; border-radius: 50%;
-  transition: transform .16s ease, background-color .2s ease;
+  display: grid;
+  place-items: center;
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: var(--rail-size);
+  padding: 0;
+  border-radius: 50%;
+  color: #fff6e6;
 }
-.zb-cloud #coffeedock.has-nav .dock-bag { width: 26px; height: 26px; }
+.zb-cloud #coffeedock.has-nav .main-button[data-cart-toggle="filled"] {
+  background: #181411;
+  border-color: rgba(255, 181, 68, 0.52);
+}
+.zb-cloud #coffeedock.has-nav .dock-bag { position: relative; display: grid; place-items: center; width: 26px; height: 26px; }
 .zb-cloud #coffeedock.has-nav .dock-bag b {
-  top: -6px; left: 15px; right: auto; min-width: 18px; height: 18px;
-  padding: 0 4px; border-radius: 12px; box-shadow: 0 0 0 1.5px #fff;
-  color: var(--counter-ink); background: var(--counter-accent); font: 710 10px/1 var(--font);
+  position: absolute;
+  top: -7px;
+  right: -9px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 2px #181411;
+  color: #181411;
+  background: #ffb544;
+  font: 720 10.5px/1 var(--font);
 }
 .zb-cloud #coffeedock.has-nav .dock-amount { white-space: nowrap; line-height: 1; }
 .zb-cloud #coffeedock.has-nav #tabbar button:active,
-.zb-cloud #coffeedock.has-nav .main-button[data-cart-toggle]:active { transform: scale(.95); }
-.zb-cloud #coffeedock.has-nav .main-button[data-cart-toggle]:focus-visible,
-.zb-cloud #coffeedock.has-nav #tabbar button:focus-visible { outline: 2px solid var(--counter-ink); outline-offset: -3px; }
+.zb-cloud #coffeedock.has-nav .main-button[data-cart-toggle]:active { transform: scale(.94); }
 
-@media (prefers-reduced-motion:no-preference) {
-  .zb-cloud #coffeedock.has-nav .dock-bag b { animation: counter-bump .23s var(--spring); }
-  @keyframes counter-bump { from { transform: scale(.72); } to { transform: scale(1); } }
-}
-@media (max-width: 370px) {
-  .zb-cloud .v11-categories [data-cat] svg { display: none; }
-}
-@media (min-width: 545px) {
-  .zb-cloud .v11-categories [data-cat] { flex: 0 0 auto; padding: 0 16px; }
-}
-@media (min-width: 520px) and (max-width: 820px) {
-  .zb-cloud .v11-menu .grid { grid-template-columns: repeat(3,minmax(0,1fr)); --art: clamp(135px, 26vw, 178px); }
-}
-@media (max-height: 680px) and (max-width: 640px) {
-  .zb-cloud .v11-heading { padding-block: 0 7px; }
-  .zb-cloud .v11-categories { margin-bottom: 8px; }
-  .zb-cloud .v11-menu .grid { --art: clamp(98px, 32vw, 135px); }
-}
-@media (max-height: 530px) and (min-width: 641px) {
-  .zb-cloud .v11-menu { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; }
-  .zb-cloud .v11-heading { padding: 0; }
-  .zb-cloud .v11-heading .v11-search { flex: 1 1 135px; max-width: 190px; }
-  .zb-cloud .v11-heading h1 { font-size: 25px; }
-  .zb-cloud .v11-categories { margin-bottom: 0; gap: 3px; }
-  .zb-cloud .v11-categories [data-cat] { font-size: 14px; padding-inline: 9px; }
-  .zb-cloud .v11-catalog-head { grid-column: 1/-1; margin-bottom: 7px; }
-  .zb-cloud .v11-catalog-head h2:not(.sr) { margin: 5px 0 0; }
-  .zb-cloud .v11-menu .grid { grid-column: 1/-1; --art: 78px; grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .zb-cloud .v11-menu .menu-card { --rim: 7px; }
-  .zb-cloud .v11-menu .menu-card .menu-discover { display: grid; grid-template-columns: clamp(52px,9vw,92px) minmax(0,1fr); align-items: center; }
-  .zb-cloud .v11-menu .menu-card .art { padding: 2px 3px; }
-  .zb-cloud .v11-menu .menu-card .name { padding: 3px; font-size: 14px; }
-  .zb-cloud .v11-menu .item-order { min-width: 101px; padding: 4px 6px; }
-  .zb-cloud .v11-menu .item-order .quick-add { padding: 3px 4px; }
-}
-@media (max-height: 530px) and (min-width: 641px) and (max-width: 710px) {
-  .zb-cloud .v11-categories [data-cat] svg { display: none; }
-  .zb-cloud .v11-menu .grid { grid-template-columns: 1fr; }
-}
-@media (hover:hover) {
-  .zb-cloud .v11-menu .menu-card:hover { box-shadow: 0 8px 22px -12px #191b2026; }
-  .zb-cloud .v11-menu .quick-add:hover .v11-add-sign,
-  .zb-cloud .v11-categories [data-cat][aria-pressed=false]:hover { color: var(--counter-ink); background: #e4e4e7; }
-  .zb-cloud #coffeedock.has-nav #tabbar button:not(.on):hover { color: var(--counter-ink); }
-  .zb-cloud #coffeedock.has-nav .main-button[data-cart-toggle]:not(:disabled):hover { background: #fafafa; }
-}
-
-
-/* Motion is not required for navigation or feedback. */
-@media (prefers-reduced-motion: reduce) {
-  .zb-cloud #coffeedock :is(#tabbar,button,.tab-title,.dock-bag b) {
-    animation: none !important;
-    transition: none !important;
+@media (max-width: 540px) {
+  .zb-cloud .v11-hero::after {
+    background: linear-gradient(96deg, rgba(9, 21, 16, 0.94) 0%, rgba(12, 26, 20, 0.82) 58%, rgba(12, 26, 20, 0.16) 100%);
   }
+  .zb-cloud .v11-hero-copy { max-width: 64%; padding: 16px 16px; }
+  .zb-cloud .v11-hero-copy small { font-size: 12px; line-height: 1.32; }
+}
+@media (min-width: 960px) {
+  .zb-cloud .v11-hero { min-height: 224px; }
+  .zb-cloud .v11-hero-copy { padding: 30px 36px; }
+  .zb-cloud .v11-hero-copy strong { font-size: 38px; }
+  .zb-cloud .v11-hero-copy small { font-size: 14.5px; }
+}
+@media (hover: hover) {
+  .zb-cloud .v11-menu .menu-card:hover { transform: translateY(-2px); box-shadow: 0 18px 34px -20px rgba(24, 20, 17, 0.24); }
+  .zb-cloud .v11-menu .quick-add:hover .v11-add-sign { background: #e3d7c6; }
+  .zb-cloud .v11-menu .menu-card.in .quick-add:hover .v11-add-sign { background: #0f221a; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zb-cloud #coffeedock :is(#tabbar, button, .tab-title, .dock-bag b) { animation: none !important; transition: none !important; }
 }

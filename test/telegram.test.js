@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
 import { Bot } from 'grammy';
+import { createApi } from '../src/api.js';
 import { openDb } from '../src/db.js';
 import { CafeService } from '../src/services/orders.js';
 import { createBot } from '../src/bot.js';
@@ -10,7 +13,7 @@ import { MockProvider, PaymentWatcher } from '../src/zcash/watcher.js';
 import * as screens from '../src/display.js';
 
 // Exercise real grammY middleware with a recording transport: no bot token, polling or Telegram API.
-function fixture(t, options = {}) {
+function fixture(t, options = {}, { allocator, provider, gatePayment = false } = {}) {
   const db = openDb(':memory:');
   t.after(() => db.close());
   const config = {
@@ -18,8 +21,10 @@ function fixture(t, options = {}) {
     zcash: { provider: 'mock', network: 'test', minConf: 1, address: 'utest1fixture' },
     ...options,
   };
-  const cafe = new CafeService({ db, config, rates: { get: async () => ({ rate: 100000, source: 'fixed' }) } });
-  const watcher = new PaymentWatcher({ orders: cafe, provider: new MockProvider(), log: { info() {}, error() {} } });
+  const rates = { get: async () => ({ rate: 100000, source: 'fixed' }), status: () => ({ rate: 100000, fresh: true }) };
+  const cafe = new CafeService({ db, config, rates, allocator,
+    paymentReady: gatePayment ? () => watcher.readyForPayment() : undefined });
+  const watcher = new PaymentWatcher({ orders: cafe, provider: provider ?? new MockProvider(), log: { info() {}, error() {} } });
   cafe.upsertStaff({ tg_id: 102, name: 'Tea & <Co>', role: 'barista' });
   cafe.upsertStaff({ tg_id: 103, name: 'Books', role: 'accountant' });
   const botInfo = { id: 1, username: 'FixtureBot', first_name: 'Fixture', is_bot: true };
@@ -46,7 +51,7 @@ function fixture(t, options = {}) {
       ? { callback_query: { id: String(seq), data: text, from, message: { ...message, from: botInfo } } }
       : { message }) });
   }
-  return { cafe, calls, last, update, nextCall };
+  return { cafe, calls, last, update, nextCall, config, rates, watcher };
 }
 
 test('grammY guards private staff commands and does not send viewing keys or unmatched memos to chats', async t => {
@@ -81,6 +86,7 @@ test('grammY guest /start and staff /screen point to self-order, never the displ
   assert.equal(guest.searchParams.get('mode'), 'order');
   assert.ok(guest.searchParams.get('t'));
   assert.equal(last('setChatMenuButton').data.menu_button.web_app.url, guest.href);
+  assert.equal(message.reply_markup.inline_keyboard[1][0].url, guest.href);
   await update(104, '/screen');
   assert.equal(last('sendPhoto'), undefined);
   await update(102, '/screen');
@@ -92,6 +98,112 @@ test('grammY guest /start and staff /screen point to self-order, never the displ
   assert.doesNotMatch(JSON.stringify(message), new RegExp(screens.displayToken(cafe)));
   await update(102, '/start');
   assert.equal(last('setChatMenuButton').data.menu_button.web_app.url, 'https://cafe.example/');
+  const old = guest.searchParams.get('t');
+  screens.displayToken(cafe, { rotate: true });
+  await update(104, '/order');
+  const renewed = new URL(last('sendMessage').data.reply_markup.inline_keyboard[0][0].web_app.url);
+  assert.notEqual(renewed.searchParams.get('t'), old);
+  assert.equal(renewed.searchParams.get('t'), screens.selfServiceToken(cafe));
+  assert.equal(renewed.searchParams.get('mode'), 'order');
+});
+
+test('Telegram guest launch reaches the shared devtool ledger and reads only its receipt', async t => {
+  let issued = 0;
+  let notes = [];
+  let reachable = true;
+  const provider = { name: 'devtool', received: async () => {
+    if (!reachable) throw new Error('fixture scanner outage');
+    return notes;
+  } };
+  const { cafe, config, last, rates, update, watcher } = fixture(t, {
+    devAuth: false,
+    zcash: { network: 'test', provider: 'devtool', address: 'utest1basefixture', ufvk: 'uviewtest1fixture', minConf: 1 },
+  }, { allocator: { next: async () => 'utest1fixture' + (++issued) }, provider, gatePayment: true });
+  const app = express();
+  app.locals.watcher = watcher;
+  app.use('/api/public', screens.createPublicApi({ cafe, config, rates }));
+  app.use('/api', createApi({ cafe, config, rates, watcher }));
+  app.use(express.static(fileURLToPath(new URL('../web/', import.meta.url)), { extensions: ['html'] }));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+  await new Promise(resolve => server.once('listening', resolve));
+  const local = 'http://127.0.0.1:' + server.address().port;
+
+  await update(104, '/start');
+  const keyboard = last('sendMessage').data.reply_markup.inline_keyboard;
+  const launch = new URL(keyboard[0][0].web_app.url);
+  const token = launch.searchParams.get('t');
+  assert.equal(launch.origin, 'https://cafe.example');
+  assert.equal(launch.searchParams.get('mode'), 'order');
+  assert.equal(keyboard[1][0].url, launch.href);
+  assert.notEqual(token, screens.displayToken(cafe));
+  // Exercise exactly the launched path and API but replace only the origin for this offline run.
+  const page = await fetch(local + launch.pathname + launch.search);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /customer\.js/);
+  const request = (path, options = {}) => fetch(local + '/api' + path, {
+    ...options,
+    headers: { 'content-type': 'application/json', 'x-display-token': token, ...options.headers },
+  });
+  const menu = await (await request('/public/display')).json();
+  assert.equal(menu.cafe.demo, false);
+  assert.equal(menu.cafe.network, 'test');
+  assert.equal(menu.order, null);
+  assert.equal((await request('/report')).status, 401);
+
+  const buy = () => request('/public/orders', { method: 'POST', body: JSON.stringify({ items: [{ id: 1, qty: 1 }] }) });
+  assert.equal((await buy()).status, 503, 'no payment before the first successful scan');
+  assert.equal(issued, 0);
+  await watcher.tick();
+  const bills = [await buy(), await buy()];
+  for (const bill of bills) assert.equal(bill.status, 201);
+  const [a, b] = await Promise.all(bills.map(bill => bill.json()));
+  const pa = new URL(a.payment_uri);
+  const pb = new URL(b.payment_uri);
+  assert.equal(pa.protocol, 'zcash:');
+  assert.notEqual(pa.pathname, pb.pathname);
+  assert.equal(pa.searchParams.get('amount'), '0.009');
+  assert.equal(pa.searchParams.get('amount'), pb.searchParams.get('amount'));
+  assert.match(a.qr, /^data:image\/png/);
+  assert.equal((await request('/public/orders/' + a.code)).status, 404);
+  const order = (bill, suffix = '', method = 'GET') =>
+    request('/public/orders/' + bill.code + suffix, { method, headers: { 'x-order-key': bill.key } });
+  assert.equal((await order(a, '/simulate', 'POST')).status, 404);
+
+  reachable = false;
+  await watcher.tick();
+  const paused = await (await order(a)).json();
+  assert.equal(paused.code, a.code);
+  assert.equal(paused.phase, 'awaiting');
+  assert.equal(paused.payment_ready, false);
+  assert.equal(paused.payment_uri, null);
+  assert.equal(paused.qr, null);
+  assert.equal((await buy()).status, 503);
+  assert.equal(cafe.listOrders().length, 2, 'the outage did not invalidate or duplicate an invoice');
+  reachable = true;
+  await watcher.tick();
+  const recovered = await (await order(a)).json();
+  assert.equal(recovered.code, a.code);
+  assert.equal(recovered.payment_ready, true);
+  assert.equal(recovered.payment_uri, a.payment_uri);
+  assert.match(recovered.qr, /^data:image\/png/);
+
+  // Inject a wallet snapshot, never a fake payment through the guest or staff API.
+  const txid = 'e3'.repeat(32);
+  notes = [{ txid, pool: 'orchard', index: 0, address: pa.pathname, zat: 900000, memo: a.memo,
+    height: 101, confirmations: 1 }];
+  await watcher.tick();
+  const receipt = await (await order(a)).json();
+  assert.equal(receipt.phase, 'paid');
+  assert.equal(receipt.code, a.code);
+  assert.equal(receipt.payment_uri, null);
+  assert.equal(receipt.qr, null);
+  assert.equal((await (await order(b)).json()).phase, 'awaiting');
+  for (const field of ['txid', 'payments', 'address', 'key', 'barista_id', 'chat_id']) assert.equal(receipt[field], undefined);
+  const report = cafe.report({ from: '2000-01-01T00:00:00Z' });
+  assert.equal(report.payments[0].txid, txid);
+  assert.equal(report.payments[0].code, a.code);
+  assert.equal(report.summary.orders, 1);
 });
 
 test('grammY does not ship local-only or dev-auth links into Telegram', async t => {
@@ -143,6 +255,8 @@ test('grammY testnet transport replaces the invoice QR after a partial payment a
   await update(102, 'checkout', cart);
   const photo = last('sendPhoto').data;
   assert.match(photo.caption, /TAZ/);
+  assert.match(photo.caption, /фото в чате может устареть/);
+  assert.equal(photo.reply_markup.inline_keyboard[1][0].web_app.url, 'https://cafe.example/');
   assert.match(photo.caption, /Tea &amp; &lt;Co&gt;/);
   assert.doesNotMatch(JSON.stringify(photo.reply_markup), /sim:/);
   await update(102, 'sim:21', invoice.message_id);
@@ -154,8 +268,15 @@ test('grammY testnet transport replaces the invoice QR after a partial payment a
     await edited;
     await new Promise(resolve => setImmediate(resolve));
   };
+  Object.assign(invoice, { payment_ready: false, payment_uri: null });
+  await emit('awaiting');
+  const waiting = last('editMessageMedia').data;
+  assert.equal(waiting.media.media.filename, 'logo.png');
+  assert.match(waiting.media.caption, /Пока не отправляйте платёж/);
+  assert.equal(waiting.reply_markup.inline_keyboard[1][0].web_app.url, 'https://cafe.example/');
+
   Object.assign(invoice, { seen_zat: 400000, seen_zec: '0.004', remaining_zec: '0.005', remaining_fiat: 500,
-    payment_uri: 'zcash:utest1fixture?amount=0.005' });
+    payment_ready: true, payment_uri: 'zcash:utest1fixture?amount=0.005' });
   await emit('underpaid');
   const partial = last('editMessageMedia').data;
   assert.match(partial.media.caption, /0\.005 TAZ/);

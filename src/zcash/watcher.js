@@ -128,10 +128,11 @@ export class MockProvider {
 }
 
 export class PaymentWatcher {
-  constructor({ orders, provider, minConf = 1, pollMs = 5000, log = console }) {
-    Object.assign(this, { orders, provider, minConf, pollMs, log });
+  constructor({ orders, provider, minConf = 1, pollMs = 5000, log = console, now = Date.now }) {
+    Object.assign(this, { orders, provider, minConf, pollMs, log, now });
     this.timer = null;
     this.busy = false;
+    this.lastSuccessfulPoll = null;
     this.status = { provider: provider.name, lastSyncAt: null, lastError: null, tip: null, notes: 0 };
   }
 
@@ -143,6 +144,13 @@ export class PaymentWatcher {
 
   stop() {
     clearInterval(this.timer);
+  }
+
+  readyForPayment() {
+    if (this.provider.name !== 'devtool') return true;
+    if (this.lastSuccessfulPoll == null || this.status.lastError !== null) return false;
+    const age = this.now() - this.lastSuccessfulPoll;
+    return age >= 0 && age <= Math.max(30_000, this.pollMs * 2);
   }
 
   tick() {
@@ -161,12 +169,16 @@ export class PaymentWatcher {
         minConf: this.minConf, provider: this.provider.name, syncedAt: this.provider.lastSync,
       });
       for (const o of changed) this.log.info(`[watcher] ${o.code}: ${o.phase} (${o.seen_zat}/${o.amount_zat} zat)`);
-      this.status.tip = (await this.provider.tip?.().catch(() => null)) ?? this.status.tip;
-      Object.assign(this.status, { lastSyncAt: new Date().toISOString(), lastError: null, notes: notes.length });
+      const tip = this.provider.observedTip ?? (await this.provider.tip?.().catch(() => null));
+      this.status.tip = tip ?? this.status.tip;
+      this.lastSuccessfulPoll = this.now();
+      Object.assign(this.status, { lastSyncAt: new Date(this.lastSuccessfulPoll).toISOString(), lastError: null, notes: notes.length });
     } catch (e) {
       this.orders.invalidateSnapshot?.();
-      if (this.status.lastError !== e.message) this.log.error(`[watcher] ${e.message}`);
-      this.status.lastError = e.message;
+      const message = e?.message || 'Ошибка сверки';
+      if (this.status.lastError !== message) this.log.error(`[watcher] ${message}`);
+      this.status.lastError = message;
+      this.lastSuccessfulPoll = null;
     } finally {
       this.busy = false;
     }

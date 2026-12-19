@@ -47,29 +47,56 @@ function incoming(db) {
   });
 }
 
+// zcash_client_sqlite 0.23 scan_queue ranges are half-open; priority 10
+// means Scanned. MAX(blocks.height) alone can be past an unscanned gap.
+// Only coverage from this account's birthday through the read tip matters.
+function hasScanCoverage(db, height) {
+  const { birthday } = db.prepare('SELECT MIN(birthday_height) AS birthday FROM accounts').get();
+  if (!Number.isSafeInteger(height) || !Number.isSafeInteger(birthday) || birthday > height) return false;
+  const ranges = db.prepare(`SELECT block_range_start AS start, block_range_end AS end, priority
+    FROM scan_queue WHERE block_range_start <= ? AND block_range_end > ?
+    ORDER BY block_range_start`).all(height, birthday);
+  let next = birthday;
+  for (const { start, end, priority } of ranges) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        start > next || end <= next || priority !== 10) return false;
+    next = end;
+  }
+  return next > height;
+}
+
 export function readWalletState(dbFile, ufvk) {
-  return inspect(dbFile, ufvk, (db) => ({
-    height: db.prepare('SELECT MAX(height) AS h FROM blocks').get().h,
-    notes: incoming(db),
-  }));
+  return inspect(dbFile, ufvk, (db) => {
+    const height = db.prepare('SELECT MAX(height) AS h FROM blocks').get().h;
+    return { height, complete: hasScanCoverage(db, height), notes: incoming(db) };
+  });
 }
 
 export function readWalletNotes(dbFile, ufvk) {
   return inspect(dbFile, ufvk, incoming);
 }
 
+export function walletScanReady(tip, height) {
+  return Number.isSafeInteger(tip) && Number.isSafeInteger(height) &&
+    height > 0 && height <= tip && tip - height <= 2;
+}
+
 // A public TxID alone does not establish that the café received this payment.
-export function verifyPaidOutput(file, txid, tx, notes, tip, minConf) {
+export function verifyPaidOutput(file, txid, tx, notes, tip, minConf, network) {
   if (!tx) throw new Error('Транзакция отсутствует в основной цепочке этой сети');
-  if (!tx.height || tip - tx.height + 1 < minConf) throw new Error('Недостаточно подтверждений в сети');
-  const matching = notes.filter((n) => n.txid === txid && n.height === tx.height && n.address);
+  if (!['test', 'main'].includes(network) || !Number.isSafeInteger(tip) ||
+      !Number.isSafeInteger(minConf) || minConf < 1 || !Number.isSafeInteger(tx.height) ||
+      tx.height < 1 || tip - tx.height + 1 < minConf) throw new Error('Недостаточно подтверждений в сети');
+  const matching = notes.filter((n) => n.txid === txid && n.pool === 'orchard' && n.height === tx.height && n.address);
   if (!matching.length) throw new Error('Нет входящей ноты с таким txid и высотой у кассы. Дождитесь sync.');
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const paid = db.prepare(`SELECT 1 FROM payments p JOIN orders o ON o.id = p.order_id
       WHERE p.txid = ? AND p.pool = ? AND p.output_index = ? AND p.zat = ? AND p.height = ?
-        AND p.confirmations >= ? AND o.address = ? AND o.status = 'paid'`);
-    if (!matching.some((n) => paid.get(n.txid, n.pool, n.index, n.zat, n.height, minConf, n.address))) {
+        AND p.confirmations >= ? AND p.active = 1 AND p.match = 'address'
+        AND p.provider = 'devtool' AND p.network = ?
+        AND o.address = ? AND o.status = 'paid' AND o.payment_provider = 'devtool' AND o.payment_network = ?`);
+    if (!matching.some((n) => paid.get(n.txid, n.pool, n.index, n.zat, n.height, minConf, network, n.address, network))) {
       throw new Error('Выход получен, но соответствующий заказ ещё не отмечен «Оплачено».');
     }
   } finally { db.close(); }
@@ -132,6 +159,7 @@ export class DevtoolProvider {
     Object.assign(this, { bin, walletDir, server, lwd, network, ufvk, address, syncMs, timeoutMs, run: runImpl });
     this.dbFile = path.join(walletDir, 'data.sqlite');
     this.lastSync = 0;
+    this.observedTip = null;
     this.syncing = null;
   }
 
@@ -162,12 +190,14 @@ export class DevtoolProvider {
     if (!this.ready()) throw new Error('Нет view-only кошелька: npm run testnet:init или npm run wallet:init');
     await this.sync();
     const tip = await this.tip();
-    const { height, notes } = readWalletState(this.dbFile, this.ufvk);
-    // Do not advance confirmations beyond the locally scanned tip.
-    const scanned = Math.min(tip, height ?? 0);
+    const { height, complete, notes } = readWalletState(this.dbFile, this.ufvk);
+    // An incomplete or regressed wallet snapshot is not evidence that outputs
+    // disappeared. Do not send it to the ledger or advertise payable invoices.
+    if (!complete || !walletScanReady(tip, height)) throw new Error('Кошелёк ещё синхронизируется или сеть недоступна');
+    this.observedTip = tip;
     return notes.map((n) => ({
       ...n,
-      confirmations: n.height == null ? 0 : Math.max(0, scanned - n.height + 1),
+      confirmations: n.height == null ? 0 : Math.max(0, height - n.height + 1),
     }));
   }
 }

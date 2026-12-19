@@ -3,12 +3,16 @@
 const sides = ['top', 'right', 'bottom', 'left'];
 const inset = (x) => Number.isFinite(x) ? Math.min(256, Math.max(0, x)) : 0;
 
+const isMobile = (tg) => /^(ios|android(?:_x)?)$/i.test(tg?.platform || '');
+const isDesktop = (tg) => /^(tdesktop|macos|web[ak]?|unigram)$/i.test(tg?.platform || '');
+
 export function configureFullscreen(tg, root = document.documentElement) {
   if (!tg || (typeof tg.isVersionAtLeast === 'function' && !tg.isVersionAtLeast('8.0'))) return;
   if (typeof tg.requestFullscreen !== 'function' && !tg.contentSafeAreaInset) return;
+  const mobile = isMobile(tg);
+  const desktop = isDesktop(tg);
   function fit() {
     const full = tg.isFullscreen === true;
-    const mobile = /^(ios|android(?:_x)?)$/i.test(tg.platform || '');
     root.classList.toggle('tg-immersive', full);
     root.classList.toggle('tg-overlay-insets', true);
     for (const side of sides) {
@@ -26,7 +30,9 @@ export function configureFullscreen(tg, root = document.documentElement) {
     tg.onEvent?.(event, fit);
   }
   fit();
-  if (!tg.isFullscreen) {
+  if (mobile && !tg.isFullscreen) {
     try { tg.requestFullscreen?.(); } catch { /* stay in Telegram's expanded mode */ }
+  } else if (desktop && tg.isFullscreen) {
+    try { tg.exitFullscreen?.(); } catch { /* let client manage window mode */ }
   }
 }

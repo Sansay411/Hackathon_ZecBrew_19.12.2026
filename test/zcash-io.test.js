@@ -14,10 +14,12 @@ function fakeWallet(dir) {
   fs.mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(path.join(dir, 'data.sqlite'));
   db.exec(`
-    CREATE TABLE accounts (id INTEGER, uuid BLOB, account_kind INTEGER, has_spend_key INTEGER, ufvk TEXT);
+    CREATE TABLE accounts (id INTEGER, uuid BLOB, account_kind INTEGER, has_spend_key INTEGER, ufvk TEXT, birthday_height INTEGER);
     CREATE TABLE addresses (id INTEGER, account_id INTEGER, key_scope INTEGER, address TEXT);
     CREATE TABLE blocks (height INTEGER);
     INSERT INTO blocks VALUES (104);
+    CREATE TABLE scan_queue (block_range_start INTEGER, block_range_end INTEGER, priority INTEGER);
+    INSERT INTO scan_queue VALUES (1, 75, 0), (75, 105, 10), (105, 107, 50);
     CREATE TABLE transactions (mined_height INTEGER, raw BLOB);
     INSERT INTO transactions VALUES (100, NULL);
     CREATE TABLE v_transactions (account_uuid BLOB, txid BLOB, mined_height INTEGER, expired_unmined INTEGER);
@@ -27,7 +29,7 @@ function fakeWallet(dir) {
   `);
   const memo = (t) => Buffer.concat([Buffer.from(t), Buffer.alloc(512 - Buffer.byteLength(t))]);
   const acct = Buffer.alloc(16, 1);
-  db.prepare('INSERT INTO accounts VALUES (1, ?, 1, 0, ?)').run(acct, ufvk);
+  db.prepare('INSERT INTO accounts VALUES (1, ?, 1, 0, ?, 75)').run(acct, ufvk);
   const tx = (b) => Buffer.alloc(32, b);
   const insT = db.prepare('INSERT INTO v_transactions VALUES (?, ?, ?, ?)');
   const insO = db.prepare('INSERT INTO v_tx_outputs VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -111,6 +113,39 @@ test('devtool: нет ложного успеха после сбоя sync ил�
 test('devtool: понятная ошибка, если кошелёк не создан', async () => {
   const p = new DevtoolProvider({ bin: 'x', walletDir: path.join(os.tmpdir(), 'zb-none'), server: 's', lwd: {} });
   await assert.rejects(p.received(), /wallet:init/);
+});
+
+test('devtool checks that snapshots are recent before reading the ledger', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zb-wallet-'));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  fakeWallet(dir);
+  let tip = 107;
+  const provider = new DevtoolProvider({
+    bin: 'zcash-devtool', walletDir: dir, server: 'testnet.zec.rocks:443',
+    network: 'test', ufvk,
+    lwd: { getLightdInfo: async () => ({ chainName: 'test', blockHeight: tip }),
+      getLatestBlock: async () => ({ height: tip }) },
+    runImpl: async () => {},
+  });
+  await assert.rejects(provider.received(), /синхронизируется/); // 3 blocks behind
+  tip = 106;
+  const [note] = await provider.received();
+  assert.equal(note.confirmations, 5); // the local wallet only scanned through 104
+  assert.equal(provider.observedTip, 106);
+  tip = 103;
+  await assert.rejects(provider.received(), /синхронизируется/); // reported chain regressed
+  tip = 106;
+  const db = new DatabaseSync(path.join(dir, 'data.sqlite'));
+  try {
+    // Even a near-tip height cannot cover a gap at an earlier priority range.
+    db.exec(`DELETE FROM scan_queue;
+      INSERT INTO scan_queue VALUES (60, 75, 20), (75, 90, 10), (90, 95, 20), (95, 105, 10), (105, 107, 50)`);
+    await assert.rejects(provider.received(), /синхронизируется/);
+    db.exec('UPDATE scan_queue SET priority = 10 WHERE block_range_start = 90');
+    assert.equal((await provider.received())[0].confirmations, 5);
+    db.exec('DELETE FROM blocks');
+    await assert.rejects(provider.received(), /синхронизируется/); // no scanned block
+  } finally { db.close(); }
 });
 
 test('protobuf: разбор LightdInfo-подобного сообщения', () => {

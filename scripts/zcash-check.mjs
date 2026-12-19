@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { config, unsafeConfigError } from '../src/config.js';
 import { LightwalletdClient, txidToBytes } from '../src/zcash/lightwalletd.js';
-import { assertChain, readWalletState, requireDevtool, runDevtool, verifyPaidOutput, walletAddress } from '../src/zcash/devtool.js';
+import { assertChain, readWalletState, requireDevtool, runDevtool, verifyPaidOutput, walletAddress, walletScanReady } from '../src/zcash/devtool.js';
 import { RpcProvider } from '../src/zcash/watcher.js';
 
 async function preflight({ tx, testnet, networkOnly }) {
@@ -30,14 +30,16 @@ async function preflight({ tx, testnet, networkOnly }) {
     if (!fs.existsSync(file)) throw new Error('Нет view-only кошелька: npm run ' + (testnet ? 'testnet:init' : 'wallet:init'));
     z.address = walletAddress(z);
     await runDevtool(z.devtoolBin, ['wallet', '-w', z.walletDir, 'find-account', z.address], { timeoutMs: 15_000 });
-    const { height, notes } = readWalletState(file, z.ufvk);
+    const { height, complete, notes } = readWalletState(file, z.ufvk);
+    const ready = complete && walletScanReady(tip, height);
     console.log(`Локальный view-only аккаунт и адрес проверены. Последний блок: ${height ?? 'нет'}.`);
     if (tx !== undefined) {
+      if (!ready) throw new Error('Дождитесь актуальной синхронизации кошелька перед сверкой платежа.');
       const mined = await lwd.getTransaction(tx);
-      verifyPaidOutput(config.dbPath, tx.toLowerCase(), mined, notes, tip, z.minConf);
+      verifyPaidOutput(config.dbPath, tx.toLowerCase(), mined, notes, tip, z.minConf, z.network);
       console.log(`Оплачено: блок ${mined.height}, подтверждений в сети: ${tip - mined.height + 1}. Адрес, выход и сумма совпали.`);
     }
-    if (height == null || tip - height > 2) {
+    if (!ready) {
       console.warn('Кошелёк отстаёт. При запуске кассы начнётся sync. До завершения не принимайте оплату.');
     }
   } finally { lwd.close(); }

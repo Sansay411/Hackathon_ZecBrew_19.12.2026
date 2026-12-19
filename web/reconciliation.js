@@ -24,7 +24,7 @@ export function renderReconciliation(rep, { esc, zecLabel, dateTime }) {
   const unit = rep.network === 'test' && !sim ? 'TAZ' : 'ZEC';
   const synced = rep.synced_at ? new Date(rep.synced_at) : null;
   const labels = [];
-  if (sim) labels.push('Симулированные платежи: блокчейн не использовался.');
+  if (sim) labels.push('Локальные поступления без транзакций в блокчейне.');
   else if (synced && Number.isFinite(synced.getTime())) labels.push('Снимок провайдера: ' + dateTime(synced.toISOString()) + '.');
   else labels.push('Актуального снимка цепочки пока нет.');
   if (rep.network === 'test' && !sim) labels.push('Testnet · TAZ.');

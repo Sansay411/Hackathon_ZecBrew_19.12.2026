@@ -55,6 +55,11 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   const appKeyboard = () =>
     canWebApp ? new InlineKeyboard().webApp('Открыть кассу', `${config.publicUrl}/`) : undefined;
+  const guestKeyboard = url => new InlineKeyboard().webApp('Заказать кофе', url)
+    .row().url('Открыть в браузере', url);
+  const guestFlow = simulated
+    ? 'Выберите напиток и пройдите пробную оплату без кошелька.'
+    : 'Выберите напиток и получите счёт. Перевод подтверждается в вашем кошельке, а статус обновится в заказе.';
 
   function cartView(cart) {
     const menu = cafe.listMenu();
@@ -95,9 +100,9 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     if (!role) {
       return ctx.reply(
         `☕ <b>${html(config.cafeName)}</b>\n${mode}\n\n`
-          + (url ? 'Выберите напиток и получите счёт в кофейне.' : 'Попросите у баристы QR на столике.')
+          + (url ? guestFlow : 'Попросите у баристы QR на столике.')
           + `\n\nДля сотрудников: ваш Telegram ID <code>${ctx.from.id}</code>.`,
-        { parse_mode: 'HTML', reply_markup: url ? new InlineKeyboard().webApp(text, url) : undefined },
+        { parse_mode: 'HTML', reply_markup: url ? guestKeyboard(url) : undefined },
       );
     }
     const cmds = {
@@ -109,6 +114,13 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
       `☕ <b>${html(config.cafeName)}</b>\n${mode}\nВы вошли как <b>${ROLE_NAME[role]}</b>.\n\n${cmds}`,
       { parse_mode: 'HTML', reply_markup: appKeyboard() },
     );
+  });
+
+  // Always issue the current URL; saved buttons may contain a rotated table token.
+  bot.command('order', async ctx => {
+    const url = guestUrl();
+    if (!url) return ctx.reply('Попросите у баристы QR на столике.');
+    return ctx.reply(`${mode}\n\n${guestFlow}`, { reply_markup: guestKeyboard(url) });
   });
 
   // ---------- Заказ в чате ----------
@@ -166,12 +178,15 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     }
   });
 
-  const payable = order => order.status === 'pending' && order.phase !== 'confirming'
+  const activeInvoice = order => order.status === 'pending' && order.phase !== 'confirming'
     && Date.parse(order.expires_at) > Date.now();
+  const payable = order => activeInvoice(order) && order.payment_ready !== false
+    && typeof order.payment_uri === 'string' && order.payment_uri.startsWith('zcash:');
   function invoiceKeyboard(order) {
-    if (!payable(order)) return { inline_keyboard: [] };
+    if (!activeInvoice(order)) return { inline_keyboard: [] };
     const kb = new InlineKeyboard().text('Отменить', `cancel:${order.id}`);
     if (simulated) kb.text('🧪 Демо-оплата', `sim:${order.id}`);
+    else if (canWebApp) kb.row().webApp('Проверить в кассе', `${config.publicUrl}/`);
     return kb;
   }
   async function invoiceImage(order) {
@@ -181,13 +196,17 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     return new InputFile(png, `${order.code}.png`);
   }
   async function sendInvoice(chatId, order) {
+    // Payment availability can change between allocation and Telegram delivery.
+    order = cafe.getOrder(order.id);
+    if (order?.chat_id !== chatId || !canNotify(order)) return;
     const options = { parse_mode: 'HTML', protect_content: true, reply_markup: invoiceKeyboard(order) };
     const caption = invoiceCaption(order);
     const msg = simulated ? await bot.api.sendMessage(chatId, caption, options)
       : await bot.api.sendPhoto(chatId, await invoiceImage(order), { ...options, caption });
     cafe.setOrderMessage(order.id, chatId, msg.message_id);
     const latest = cafe.getOrder(order.id);
-    if (latest && (latest.phase !== order.phase || latest.seen_zat !== order.seen_zat)) await refresh(latest);
+    if (latest && (latest.phase !== order.phase || latest.seen_zat !== order.seen_zat
+        || payable(latest) !== payable(order))) await refresh(latest);
   }
 
   const HEAD = {
@@ -221,7 +240,10 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
       order.phase === 'confirming' ? `Подтверждений: ${conf} из ${order.min_conf}` : '',
       order.overpaid_zat ? `Переплата: ${order.overpaid_zec} ${unit}` : '',
       `Memo: <code>${html(order.memo)}</code>`,
-      payable(order) ? `Счёт действует до ${until}` : '',
+      activeInvoice(order) ? `Счёт действует до ${until}` : '',
+      !simulated && payable(order) ? 'Перед оплатой проверьте этот счёт в кассе: фото в чате может устареть.' : '',
+      !simulated && activeInvoice(order) && !payable(order)
+        ? 'QR временно недоступен. Пока не отправляйте платёж; проверьте этот счёт в кассе.' : '',
       order.phase === 'confirming' ? 'Не отправляйте платёж повторно.' : '',
     ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
   }
@@ -407,6 +429,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   bot.api
     .setMyCommands([
       { command: 'start', description: 'Открыть кофейню' },
+      { command: 'order', description: 'Заказать кофе' },
       { command: 'new', description: 'Новый заказ' },
       { command: 'orders', description: 'Последние заказы' },
       { command: 'report', description: 'Выручка' },

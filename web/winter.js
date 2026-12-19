@@ -1,5 +1,7 @@
-// Декор «Зима» из референсов: снежный край, белые чёрточки, снег, золотая звезда,
-// крупные суммы с мелкой дробью и 3D-реквизит (рендеры Codex в /assets/fx).
+// ZecBrew Winter Atelier — delicate snowfall, golden bokeh & ambient winter atmosphere.
+// Pure CSS-driven transforms for smooth 60fps in desktop browsers & Telegram WebViews.
+
+const CRYSTAL_PATH = 'M12 1v22M1 12h22M4.2 4.2l15.6 15.6M19.8 4.2L4.2 19.8M12 4l-2 2m2-2 2 2m-2 14-2-2m2 2 2-2M4 12l2-2m-2 2 2 2m14-2-2-2m2 2-2 2';
 
 export const fx = (name) => `/assets/fx/${name}.webp`;
 
@@ -7,41 +9,73 @@ export function prop(name, cls, style = '') {
   return `<img class="prop ${cls}" src="${fx(name)}" alt="" aria-hidden="true" decoding="async" style="${style}" />`;
 }
 
-// Золотая четырёхлучевая звезда, как у «баланса» во втором референсе.
+// Brushed-gold four-point winter star accent matching the ZecBrew emblem.
 let starId = 0;
-export function star(size = 30) {
-  const id = `zs${++starId}`;
-  return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
-    <defs><linearGradient id="${id}" x1="5" y1="3" x2="27" y2="29"><stop offset="0" stop-color="#fff1b8"/><stop offset=".4" stop-color="#f6c033"/><stop offset=".75" stop-color="#dd9500"/><stop offset="1" stop-color="#a86a00"/></linearGradient></defs>
+export function star(size = 24) {
+  const id = `zbs${++starId}`;
+  return `<svg class="zb-star" width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
+    <defs><linearGradient id="${id}" x1="5" y1="3" x2="27" y2="29"><stop offset="0" stop-color="#FFF3D8"/><stop offset=".45" stop-color="#FFB544"/><stop offset="1" stop-color="#B9711E"/></linearGradient></defs>
     <path d="M16 1.5c1.3 8 6.5 13.2 14.5 14.5-8 1.3-13.2 6.5-14.5 14.5C14.7 22.5 9.5 17.3 1.5 16 9.5 14.7 14.7 9.5 16 1.5Z" fill="url(#${id})"/>
-    <path d="M16 5.5c.9 5 3.6 8.6 7.8 10.2" stroke="#fff" stroke-opacity=".75" stroke-width="1.4" fill="none" stroke-linecap="round"/>
   </svg>`;
 }
 
-// Снежный край: светлая тень и сам сугроб цвета листа под ним.
-export function driftEdge() {
-  return `<div class="drift-edge" aria-hidden="true"><svg viewBox="0 0 400 58" preserveAspectRatio="none">
-    <path d="M0 27C30 11 62 8 96 19c30 10 54 17 90 7 36-10 64-24 106-16 38 7 64 22 108 10v38H0Z" fill="#cfe0ff" opacity=".75"/>
-    <path d="M0 33c34-14 64-18 98-7 30 10 56 17 92 7 36-10 64-22 106-15 38 7 64 21 104 10v30H0Z" fill="var(--sheet)"/>
-  </svg></div>`;
+export function snowflakeIcon(size = 16) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true"><path d="${CRYSTAL_PATH}"/></svg>`;
 }
 
-const DASHES = [[6, 12], [74, 7], [83, 44], [3, 58], [58, 26], [30, 80]];
-export function dashes(list = DASHES) {
-  return `<div class="dashes" aria-hidden="true">${list.map(([x, y], i) =>
-    `<i style="left:${x}%;top:${y}%;animation-delay:${-i * 1.7}s"></i>`).join('')}</div>`;
-}
-
-export function snow(n = 26) {
+/**
+ * Render lightweight floating snowflakes & subtle golden dust motes.
+ * @param {number} count Number of particles (default 22 for airy elegance)
+ * @param {'dark'|'light'|'fixed'} tone Surface contrast mode
+ */
+export function snow(count = 22, tone = 'dark') {
   let html = '';
-  for (let i = 0; i < n; i++) {
-    const x = (i * 37.3) % 100, size = 3 + ((i * 7) % 5), dur = 9 + ((i * 13) % 11), delay = -((i * 3.7) % dur);
-    html += `<i style="left:${x.toFixed(1)}%;width:${size}px;height:${size}px;animation-duration:${dur}s;animation-delay:${delay.toFixed(1)}s;opacity:${(.35 + (i % 5) * .12).toFixed(2)}"></i>`;
+  for (let i = 0; i < count; i++) {
+    const x = ((i * 37.7 + (i % 3) * 11.3) % 98) + 1;
+    const isCrystal = i % 5 === 0;
+    const isGold = !isCrystal && i % 7 === 0;
+    const size = isCrystal ? 10 + (i % 4) * 3 : isGold ? 3 + (i % 3) * 1.5 : 2.5 + (i % 4) * 1.6;
+    const dur = 11 + ((i * 5.3) % 13);
+    const delay = -((i * 2.9) % dur);
+    const drift = ((i % 2 === 0 ? 1 : -1) * (14 + (i % 5) * 9));
+    const opacity = isGold ? (0.34 + (i % 3) * 0.14) : isCrystal ? (0.28 + (i % 4) * 0.11) : (0.22 + (i % 5) * 0.11);
+    const cls = isCrystal ? 'zb-flake is-crystal' : isGold ? 'zb-flake is-gold' : 'zb-flake';
+    const style = `left:${x.toFixed(1)}%;width:${size}px;height:${size}px;--zb-dur:${dur.toFixed(1)}s;--zb-delay:${delay.toFixed(1)}s;--zb-drift:${drift}px;--zb-op:${opacity.toFixed(2)}`;
+    html += isCrystal
+      ? `<i class="${cls}" style="${style}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="${CRYSTAL_PATH}"/></svg></i>`
+      : `<i class="${cls}" style="${style}"></i>`;
   }
-  return `<div class="snow" aria-hidden="true">${html}</div>`;
+  return `<div class="zb-snow ${tone === 'light' ? 'is-light' : tone === 'fixed' ? 'is-fixed' : 'is-dark'}" aria-hidden="true">${html}</div>`;
 }
 
-// «0.02534» → крупно «0,025» и мелко «34», как «300,99 ₽» в референсе.
+/**
+ * Mount a single subtle viewport-wide ambient snow overlay on document.body.
+ * Safe across tab switches and never captures pointer events.
+ */
+export function mountAmbientSnow(tone = 'light', count = 20) {
+  if (typeof document === 'undefined') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  let layer = document.getElementById('zb-ambient-snow');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.id = 'zb-ambient-snow';
+    layer.setAttribute('aria-hidden', 'true');
+    document.body.prepend(layer);
+  }
+  layer.className = `zb-ambient-snow ${tone === 'dark' ? 'is-dark' : 'is-light'}`;
+  if (!layer.childElementCount) {
+    layer.innerHTML = snow(count, tone === 'dark' ? 'dark' : 'light');
+  }
+}
+
+export function driftEdge() {
+  return '';
+}
+
+export function dashes() {
+  return '';
+}
+
 export function zecAmount(zec, unit = 'ZEC') {
   const [int, frac = ''] = String(zec).split('.');
   const head = frac ? `${int},${frac.slice(0, 3)}` : int;

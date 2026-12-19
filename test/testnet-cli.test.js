@@ -35,11 +35,12 @@ test('--tx requires chain height, a wallet note and the exact paid café output'
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-ledger-')), 'ledger.db');
   const db = new DatabaseSync(file);
   const note = { txid: 'unit-test-only', pool: 'orchard', index: 3, zat: 2500, height: 204, address: 'unit-order-A' };
-  db.exec(`CREATE TABLE orders (id, address, status);
-    CREATE TABLE payments (order_id, txid, pool, output_index, zat, height, confirmations);
-    INSERT INTO orders VALUES (3,'unit-order-A','pending');`);
-  db.prepare('INSERT INTO payments VALUES (3,?,?,?,?,?,1)').run(note.txid, note.pool, note.index, note.zat, note.height);
-  const check = (n = note, remote = { height: note.height }) => verifyPaidOutput(file, note.txid, remote, [n], 204, 1);
+  db.exec(`CREATE TABLE orders (id, address, status, payment_provider, payment_network);
+    CREATE TABLE payments (order_id, txid, pool, output_index, zat, height, confirmations, active, match, provider, network);
+    INSERT INTO orders VALUES (3,'unit-order-A','pending','devtool','test');`);
+  db.prepare("INSERT INTO payments VALUES (3,?,?,?,?,?,1,1,'address','devtool','test')")
+    .run(note.txid, note.pool, note.index, note.zat, note.height);
+  const check = (n = note, remote = { height: note.height }) => verifyPaidOutput(file, note.txid, remote, [n], 204, 1, 'test');
   try {
     assert.throws(() => check(), /заказ/);
     db.exec("UPDATE orders SET status='paid'");
@@ -49,7 +50,17 @@ test('--tx requires chain height, a wallet note and the exact paid café output'
     }
     assert.throws(() => check(note, null));
     assert.throws(() => check(note, { height: 0 }));
-    db.exec('UPDATE payments SET confirmations=0');
-    assert.throws(() => check());
+    for (const [table, column, bad, original] of [
+      ['payments', 'confirmations', 0, 1], ['payments', 'active', 0, 1],
+      ['payments', 'match', 'memo', 'address'], ['payments', 'provider', 'mock', 'devtool'],
+      ['payments', 'network', 'main', 'test'], ['orders', 'payment_provider', 'mock', 'devtool'],
+      ['orders', 'payment_network', 'main', 'test'],
+    ]) {
+      const update = db.prepare(`UPDATE ${table} SET ${column} = ?`);
+      update.run(bad);
+      assert.throws(() => check(), /заказ/);
+      update.run(original);
+      check();
+    }
   } finally { db.close(); }
 });

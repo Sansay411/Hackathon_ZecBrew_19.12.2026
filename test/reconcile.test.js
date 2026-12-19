@@ -11,21 +11,71 @@ import { PaymentWatcher } from '../src/zcash/watcher.js';
 const invoice = { items: [{ id: 1, qty: 1 }] };
 const period = { from: '2000-01-01T00:00:00.000Z' };
 
-function shop(t, { db = openDb(), provider = 'devtool', network = 'test', ufvk = 'uviewtest1fixture', minConf = 1, allocator } = {}) {
+function shop(t, { db = openDb(), provider = 'devtool', network = 'test', ufvk = 'uviewtest1fixture', minConf = 1, allocator, guarded = false, now = Date.now } = {}) {
   const config = {
     cafeName: 'Test', fiat: 'kzt', orderTtlMin: 15, ownerIds: [],
     zcash: { network, provider, ufvk, address: 'utest1shared', minConf },
   };
   let i = 0;
+  let watcher;
   const cafe = new CafeService({
     db, config, rates: { get: async () => ({ rate: 100_000, source: 'fixed' }) },
+    paymentReady: guarded ? () => watcher.readyForPayment() : undefined,
     allocator: allocator ?? { async next() { return 'utest1fixture' + (++i); } },
   });
   const reader = { name: provider, received: async () => [] };
-  const watcher = new PaymentWatcher({ orders: cafe, provider: reader, minConf, log: { info() {}, error() {} } });
+  watcher = new PaymentWatcher({ orders: cafe, provider: reader, minConf, now, log: { info() {}, error() {} } });
   t.after(() => { if (db.isOpen) db.close(); });
   return { cafe, reader, watcher, db };
 }
+
+test('live invoice waits for the scanner, hides QR on error and recovers', async (t) => {
+  let current = 1000;
+  let allocated = 0;
+  let loseScannerDuringAllocation = false;
+  const fixture = shop(t, {
+    guarded: true, now: () => current,
+    allocator: { async next() {
+      if (loseScannerDuringAllocation) current += 31_000;
+      return 'utest1guarded' + (++allocated);
+    } },
+  });
+  const { cafe, reader, watcher } = fixture;
+  await assert.rejects(cafe.createOrder(invoice), { status: 503 });
+  assert.equal(allocated, 0);
+  await watcher.tick();
+  const order = await cafe.createOrder(invoice);
+  assert.equal(order.payment_ready, true);
+  assert.match(order.payment_uri, /^zcash:/);
+
+  reader.received = async () => { throw new Error('connection lost'); };
+  await watcher.tick();
+  const waiting = cafe.getOrder(order.id);
+  assert.equal(waiting.payment_ready, false);
+  assert.equal(waiting.payment_uri, null);
+  const { withQr } = await import('../src/api.js');
+  assert.equal((await withQr(waiting)).qr, null);
+  await assert.rejects(cafe.createOrder(invoice), { status: 503 });
+  assert.equal(allocated, 1);
+
+  reader.received = async () => [];
+  await watcher.tick();
+  assert.equal(cafe.getOrder(order.id).payment_uri, order.payment_uri);
+  current += 31_000;
+  assert.equal(cafe.getOrder(order.id).payment_uri, null); // stalled polling is not a fresh snapshot
+  await watcher.tick();
+  loseScannerDuringAllocation = true;
+  await assert.rejects(cafe.createOrder(invoice), { status: 503 });
+  assert.equal(cafe.listOrders().length, 1);
+  assert.equal(allocated, 2);
+
+  reader.received = async () => [output(order)];
+  await watcher.tick();
+  const paid = cafe.getOrder(order.id);
+  assert.equal(paid.status, 'paid');
+  assert.equal(paid.payment_ready, true);
+  assert.equal(paid.payment_uri, null); // never show a new payable QR on a receipt
+});
 
 test('двум одновременным счетам нужны разные UA; повтор адреса после рестарта запрещён', async (t) => {
   const { cafe, db } = shop(t);

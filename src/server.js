@@ -25,7 +25,8 @@ const db = openDb(config.dbPath);
 const rates = new RateService({ fiat: config.fiat, fixedRate: config.fixedRate, ...config.rates,
   log: { warn: () => console.warn('[rates] Нет свежего курса ZEC.') },
 });
-const cafe = new CafeService({ db, rates, config });
+let watcher;
+const cafe = new CafeService({ db, rates, config, paymentReady: () => watcher?.readyForPayment() ?? false });
 
 try {
   bindAccessScope(cafe, config);
@@ -48,7 +49,7 @@ function makeProvider() {
   if (z.provider !== 'mock') throw new Error(`PAYMENT_PROVIDER: mock | devtool | rpc, а не «${z.provider}»`);
   return new MockProvider();
 }
-const watcher = new PaymentWatcher({ orders: cafe, provider: makeProvider(), minConf: z.minConf, pollMs: z.pollMs,
+watcher = new PaymentWatcher({ orders: cafe, provider: makeProvider(), minConf: z.minConf, pollMs: z.pollMs,
   // Provider errors can contain wallet paths, viewing data or RPC URLs.
   log: { info() {}, error: () => console.error('[watcher] Ошибка сверки. Проверьте подключение к сети и настройки кошелька.') },
 });
