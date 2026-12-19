@@ -155,3 +155,12 @@ h1, h2, h3 { letter-spacing: -.035em; }
   .track { font-size: 24px; }
   .stage { border-radius: 30px; }
 }
+
+/* ---------- Codex photo set (web/assets/gen) ---------- */
+.hero-photo { position: absolute; inset: -4%; width: 108%; height: 108%; max-width: none; object-fit: cover; object-position: 78% 55%;
+  transform: translate(calc(var(--px) * -14px), calc(var(--py) * -10px)) scale(1.02); animation: heroIn 1.6s var(--ease) both; }
+@keyframes heroIn { from { opacity: 0; transform: scale(1.1); } }
+.stage .beam { mix-blend-mode: screen; }
+.dish-ph.photo { width: 100%; height: 100%; object-fit: cover; filter: none; }
+.dish:hover .dish-ph.photo { transform: scale(1.06); }
+.dish-stage:has(.photo) { overflow: hidden; }

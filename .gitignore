@@ -37,3 +37,6 @@ credentials.json
 mnemonic.txt
 seed.txt
 ufvk.txt
+
+# Codex source PNGs stay local; the app serves the WebP/GIF exports.
+web/assets/gen/*.png

@@ -436,3 +436,16 @@ body.locked { overflow: hidden; }
   .sheet-card { left: 50%; right: auto; bottom: 50%; width: min(560px, 92vw); border-radius: 30px; border-bottom: 1px solid var(--line-2); transform: translate(-50%, 60%) scale(.96); opacity: 0; transition: transform .45s var(--ease), opacity .3s; }
   #sheet.open .sheet-card { transform: translate(-50%, 50%); opacity: 1; }
 }
+
+/* ---------- Codex photo set (web/assets/gen) ---------- */
+.ph.photo { width: 100%; height: 100%; object-fit: cover; filter: none; border-radius: inherit; }
+.card-stage { overflow: hidden; }
+.card-stage .ph.photo { width: 100%; height: 100%; filter: none; transform-origin: 50% 60%; }
+.card:hover .card-stage .ph.photo { transform: scale(1.06); }
+.card-stage:has(.photo) + .card-glow, .card:has(.photo) .card-glow { display: none; }
+.line-ph, .orow-ph, .tops .ph-wrap, .mgr .ph-wrap { overflow: hidden; }
+.line-ph .ph.photo, .orow-ph .ph.photo, .tops .ph.photo, .mgr .ph.photo { width: 100%; height: 100%; border-radius: 12px; }
+.paid-mark img.medal { width: 70%; border-radius: 50%; -webkit-mask-image: radial-gradient(closest-side, #000 72%, transparent 100%); mask-image: radial-gradient(closest-side, #000 72%, transparent 100%); filter: drop-shadow(0 20px 40px rgba(244, 183, 40, .35)); }
+.wait-mark.sync { position: relative; }
+.wait-mark.sync .sync-gif { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: screen; border-radius: 50%; -webkit-mask-image: radial-gradient(closest-side, #000 80%, transparent); mask-image: radial-gradient(closest-side, #000 80%, transparent); }
+@media (prefers-reduced-motion: reduce) { .wait-mark.sync .sync-gif { display: none; } }
