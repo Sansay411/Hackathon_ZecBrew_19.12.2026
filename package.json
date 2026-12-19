@@ -10,9 +10,6 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "node --watch --env-file-if-exists=.env src/server.js",
-    "demo": "node --env-file=env.demo src/server.js",
-    "tg:build": "node scripts/build-tg.mjs",
-    "tg:deploy": "npm run tg:build && tgcloud push",
     "test": "node --test \"test/**/*.test.js\"",
     "zcash:check": "node --env-file-if-exists=.env scripts/zcash-check.mjs",
     "wallet:init": "node --env-file-if-exists=.env scripts/wallet-init.mjs",
@@ -27,9 +24,5 @@
     "qrcode": "^1.5.4",
     "three": "^0.187.0"
   },
-  "license": "MIT",
-  "devDependencies": {
-    "@tgcloud/cli": "0.3.0",
-    "esbuild": "0.28.2"
-  }
+  "license": "MIT"
 }

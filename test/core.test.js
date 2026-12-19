@@ -6,7 +6,7 @@ import { attributeNote, codeFromMemo, decodeMemo, MockProvider, PaymentWatcher }
 import { validateInitData } from '../src/auth.js';
 import { openDb } from '../src/db.js';
 import { CafeService } from '../src/services/orders.js';
-import { simulateDemoOrder } from '../src/services/simulation.js';
+import { payOnChain } from './helpers/chain.js';
 
 test('formatZec', () => {
   assert.equal(formatZec(150_000_000), '1.5');
@@ -223,23 +223,20 @@ test('MockProvider + PaymentWatcher: весь конвейер', async () => {
   assert.equal(watcher.status.lastError, null);
 });
 
-test('два демо-счёта во время фонового опроса: обе оплаты видны сразу и без дублей', async (t) => {
+test('два счёта во время фонового опроса: обе оплаты видны и без дублей', async (t) => {
   const cafe = makeCafe();
   t.after(() => cafe.db.close());
   const provider = new MockProvider();
   const watcher = new PaymentWatcher({ orders: cafe, provider, log: { info() {}, error() {} } });
   const a = await cafe.createOrder({ items: [{ id: 1, qty: 1 }] });
   const b = await cafe.createOrder({ items: [{ id: 2, qty: 1 }] });
-  const pay = ({ id }) => simulateDemoOrder({ cafe, watcher, id });
   const polling = watcher.tick();
-  const [first, repeat, second] = await Promise.allSettled([pay(a), pay(a), pay(b)]);
+  provider.pay({ zat: a.amount_zat, memo: a.memo });
+  provider.pay({ zat: b.amount_zat, memo: b.memo });
   await polling;
-  assert.equal(first.status, 'fulfilled');
-  assert.equal(repeat.reason?.status, 409, 'повтор с той же кнопки отклонён');
-  assert.equal(second.status, 'fulfilled');
-  for (const bill of [first.value, second.value]) {
-    assert.equal(bill.remaining_zat, 0, 'при ответе кнопку оплаты уже нужно скрыть');
-  }
+  await watcher.tick();
+  const [first, second] = [cafe.getOrder(a.id), cafe.getOrder(b.id)];
+  for (const bill of [first, second]) assert.equal(bill.remaining_zat, 0);
   assert.equal(provider.notes.length, 2);
   assert.equal(cafe.listPayments().length, 2);
   await watcher.tick();

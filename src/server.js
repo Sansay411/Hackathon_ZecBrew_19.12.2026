@@ -13,6 +13,12 @@ import { createApi } from './api.js';
 import { createPublicApi } from './display.js';
 import { createBot } from './bot.js';
 
+// MockProvider is a unit-test double only. The running till never simulates payments:
+// every «paid» status comes from a note decrypted with the shop's viewing key.
+if (config.zcash.provider === 'mock' && process.env.NODE_ENV !== 'test') {
+  console.error('⛔ PAYMENT_PROVIDER=mock отключён: касса принимает только настоящие платежи Zcash (devtool или rpc). См. docs/TESTNET.md.');
+  process.exit(1);
+}
 const unsafe = unsafeConfigError();
 if (unsafe) {
   console.error(`⛔ ${unsafe}`);
@@ -46,7 +52,7 @@ function makeProvider() {
     const lwd = new LightwalletdClient(z.lightwalletd);
     return new DevtoolProvider({ bin: z.devtoolBin, walletDir: z.walletDir, server: z.lightwalletd, lwd, network: z.network, ufvk: z.ufvk, address: z.address, syncMs: z.syncMs });
   }
-  if (z.provider !== 'mock') throw new Error(`PAYMENT_PROVIDER: mock | devtool | rpc, а не «${z.provider}»`);
+  if (z.provider !== 'mock') throw new Error(`PAYMENT_PROVIDER: devtool | rpc, а не «${z.provider}»`);
   return new MockProvider();
 }
 watcher = new PaymentWatcher({ orders: cafe, provider: makeProvider(), minConf: z.minConf, pollMs: z.pollMs,

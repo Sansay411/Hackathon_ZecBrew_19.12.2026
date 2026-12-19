@@ -4,7 +4,6 @@ import { authMiddleware, devStaff, requireRole } from './auth.js';
 import { HttpError } from './errors.js';
 import { formatZec } from './zcash/zip321.js';
 import { mountDisplayStaff } from './display.js';
-import { simulateDemoOrder } from './services/simulation.js';
 
 // Both the Telegram API and the QR endpoints return private, short-lived data.
 export function privateResponse(_req, res, next) {
@@ -158,16 +157,6 @@ export function createApi({ cafe, config, watcher, rates }) {
     const order = cafe.getOrder(positiveInt(req.params.id));
     if (!order || (req.role === 'barista' && order.created_at < startOfDay())) throw new HttpError(404, 'Заказ не найден');
     res.json(staffOrder(cafe.cancelOrder(order.id), req.role));
-  });
-
-  // Демо без сети: «клиент отправил платёж». Платёж идёт через тот же конвейер, что и настоящий:
-  // мемпул → подтверждения → «оплачен». kind: full | under | over | nomemo
-  r.post('/orders/:id/simulate', staff, async (req, res) => {
-    if (config.zcash.provider !== 'mock') throw new HttpError(404, 'Доступно только в режиме mock');
-    const order = cafe.getOrder(positiveInt(req.params.id));
-    if (!order || (req.role === 'barista' && order.created_at < startOfDay())) throw new HttpError(404, 'Заказ не найден');
-    const updated = await simulateDemoOrder({ cafe, watcher, id: order.id, kind: req.body?.kind ?? 'full' });
-    res.json(await withQr(staffOrder(updated, req.role)));
   });
 
   // ----- Курс: что сейчас покажет новый счёт -----

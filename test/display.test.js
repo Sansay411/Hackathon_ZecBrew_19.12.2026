@@ -7,6 +7,7 @@ import { CafeService } from '../src/services/orders.js';
 import { createApi } from '../src/api.js';
 import { createPublicApi } from '../src/display.js';
 import { MockProvider, PaymentWatcher } from '../src/zcash/watcher.js';
+import { payOnChain } from './helpers/chain.js';
 
 function makeApp(db = openDb(':memory:')) {
   const config = {
@@ -100,7 +101,7 @@ test('чек с телефона: ключ переживает перезапу
     assert.equal((await call(url + query)).status, 200);
     first.cafe.db.prepare("UPDATE orders SET source='till' WHERE code=?").run(code);
     assert.equal((await call(url + query)).status, 404);
-    assert.equal((await call(url + '/simulate' + query, { method: 'POST' })).status, 404);
+    assert.ok([401, 404].includes((await call(url + '/simulate' + query, { method: 'POST' })).status));
     assert.equal(restarted.watcher.provider.notes.length, 0);
   });
   // В другом кафе совпали код заказа и QR столика: серверный секрет всё равно независим.
@@ -124,18 +125,17 @@ test('касса → экран → недоплата → QR остатка →
     await post('/display/show', { order_id: order.id });
     assert.equal((await display()).code, order.code);
     const path = '/orders/' + order.id + '/simulate';
-    const { data: partial } = await post(path, { kind: 'under' });
+    const partial = await payOnChain({ cafe, watcher, id: order.id, kind: 'under' });
     assert.equal(partial.phase, 'underpaid');
     const remainder = await display();
     assert.equal(remainder.remaining_fiat, 900);
     assert.equal(new URL(remainder.payment_uri).searchParams.get('amount'), remainder.remaining_zec);
     assert.notEqual(remainder.qr, order.qr);
-    assert.equal((await post(path, { kind: 'full' })).data.phase, 'confirming');
+    assert.equal((await payOnChain({ cafe, watcher, id: order.id })).phase, 'confirming');
     assert.equal((await display()).phase, 'confirming');
-    assert.ok([404, 409].includes((await post(path)).status));
+    assert.equal((await post(path)).status, 404, 'в кассе нет имитации оплаты');
     await watcher.tick();
     assert.equal((await display()).phase, 'paid');
-    assert.ok([404, 409].includes((await post(path)).status));
     assert.equal(watcher.provider.notes.length, 2);
     const { data: report } = await call('/report?days=2', { user: 1 });
     assert.equal(report.summary.orders, 1);
@@ -147,8 +147,8 @@ test('касса → экран → недоплата → QR остатка →
   });
 });
 
-test('самозаказ: тестовая оплата один раз, при других провайдерах симуляция выключена', async (t) => {
-  const { app, cafe, watcher, config } = makeApp();
+test('самозаказ: имитации оплаты нет ни у гостя, ни у кассы; чек после ноты из сети', async (t) => {
+  const { app, cafe, watcher } = makeApp();
   t.after(() => cafe.db.close());
   await withServer(app, async (call) => {
     const { data: { token } } = await call('/display', { user: 2 });
@@ -157,21 +157,12 @@ test('самозаказ: тестовая оплата один раз, при 
     });
     const url = '/public/orders/' + bill.code;
     const query = '?t=' + token + '&k=' + bill.key;
-    const pay = () => call(url + '/simulate' + query, { method: 'POST' });
     const id = cafe.getOrderByCode(bill.code).id;
-    // Меняем только флаг, провайдер по-прежнему заглушка, RPC/кошелёк не подключаются.
-    for (const provider of ['rpc', 'devtool']) {
-      config.zcash.provider = provider;
-      assert.equal((await pay()).status, 404);
-      assert.equal((await call('/orders/' + id + '/simulate', { user: 2, method: 'POST' })).status, 404);
-    }
+    assert.ok([401, 404].includes((await call(url + '/simulate' + query, { method: 'POST' })).status));
+    assert.equal((await call('/orders/' + id + '/simulate', { user: 2, method: 'POST' })).status, 404);
     assert.equal(watcher.provider.notes.length, 0);
-    config.zcash.provider = 'mock';
-    assert.equal((await pay()).data.phase, 'confirming');
-    assert.ok([404, 409].includes((await pay()).status));
+    assert.equal((await payOnChain({ cafe, watcher, id })).phase, 'confirming');
     await watcher.tick();
-    assert.ok([404, 409].includes((await pay()).status));
-    assert.equal(watcher.provider.notes.length, 1);
     const { data: receipt } = await call(url + query);
     assert.equal(receipt.phase, 'paid');
     assert.equal(receipt.total_fiat, 990);

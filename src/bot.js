@@ -3,7 +3,6 @@ import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
 import { formatZec } from './zcash/zip321.js';
 import * as screens from './display.js';
-import { simulateDemoOrder } from './services/simulation.js';
 
 const startOfDay = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
 
@@ -34,10 +33,8 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   };
   const carts = new Map(); // chatId -> { messageId, items, busy }
   const canWebApp = !config.devAuth && config.publicUrl.startsWith('https://');
-  const simulated = config.zcash.provider === 'mock';
-  const unit = !simulated && config.zcash.network === 'test' ? 'TAZ' : 'ZEC';
-  const mode = simulated ? 'Без списаний. Не отправляйте средства.'
-    : unit === 'TAZ' ? 'Zcash Testnet · только TAZ, не отправляйте ZEC.' : 'Zcash Mainnet · реальные ZEC.';
+  const unit = config.zcash.network === 'test' ? 'TAZ' : 'ZEC';
+  const mode = unit === 'TAZ' ? 'Zcash Testnet · только TAZ, не отправляйте ZEC.' : 'Zcash Mainnet · реальные ZEC.';
   // A guest must never receive the countertop capability, even if guest links are unavailable.
   const guestUrl = () => canWebApp && guestToken
     ? `${config.publicUrl}/customer?t=${encodeURIComponent(guestToken(cafe))}&mode=order` : null;
@@ -54,12 +51,10 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   };
 
   const appKeyboard = () =>
-    canWebApp ? new InlineKeyboard().webApp('Открыть кассу', `${config.publicUrl}/`) : undefined;
+    canWebApp ? new InlineKeyboard().webApp('Открыть кассу', `${config.publicUrl}/app`) : undefined;
   const guestKeyboard = url => new InlineKeyboard().webApp('Заказать кофе', url)
     .row().url('Открыть в браузере', url);
-  const guestFlow = simulated
-    ? 'Выберите напиток и пройдите пробную оплату без кошелька.'
-    : 'Выберите напиток и получите счёт. Перевод подтверждается в вашем кошельке, а статус обновится в заказе.';
+  const guestFlow = 'Выберите напиток и получите счёт. Перевод подтверждается в вашем кошельке, а статус обновится в заказе.';
 
   function cartView(cart) {
     const menu = cafe.listMenu();
@@ -89,7 +84,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   bot.command('start', async (ctx) => {
     const role = cafe.roleOf(ctx.from.id);
-    const url = role ? (canWebApp ? `${config.publicUrl}/` : null) : guestUrl();
+    const url = role ? (canWebApp ? `${config.publicUrl}/app` : null) : guestUrl();
     const text = role ? 'Открыть кассу' : 'Заказать кофе';
     if (url) {
       // A shared menu button would send guests to the staff login. /start also renews a rotated link.
@@ -185,8 +180,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   function invoiceKeyboard(order) {
     if (!activeInvoice(order)) return { inline_keyboard: [] };
     const kb = new InlineKeyboard().text('Отменить', `cancel:${order.id}`);
-    if (simulated) kb.text('🧪 Демо-оплата', `sim:${order.id}`);
-    else if (canWebApp) kb.row().webApp('Проверить в кассе', `${config.publicUrl}/`);
+    if (canWebApp) kb.row().webApp('Проверить в кассе', `${config.publicUrl}/app#/bill/${order.id}`);
     return kb;
   }
   async function invoiceImage(order) {
@@ -201,8 +195,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     if (order?.chat_id !== chatId || !canNotify(order)) return;
     const options = { parse_mode: 'HTML', protect_content: true, reply_markup: invoiceKeyboard(order) };
     const caption = invoiceCaption(order);
-    const msg = simulated ? await bot.api.sendMessage(chatId, caption, options)
-      : await bot.api.sendPhoto(chatId, await invoiceImage(order), { ...options, caption });
+    const msg = await bot.api.sendPhoto(chatId, await invoiceImage(order), { ...options, caption });
     cafe.setOrderMessage(order.id, chatId, msg.message_id);
     const latest = cafe.getOrder(order.id);
     if (latest && (latest.phase !== order.phase || latest.seen_zat !== order.seen_zat
@@ -241,8 +234,8 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
       order.overpaid_zat ? `Переплата: ${order.overpaid_zec} ${unit}` : '',
       `Memo: <code>${html(order.memo)}</code>`,
       activeInvoice(order) ? `Счёт действует до ${until}` : '',
-      !simulated && payable(order) ? 'Перед оплатой проверьте этот счёт в кассе: фото в чате может устареть.' : '',
-      !simulated && activeInvoice(order) && !payable(order)
+      payable(order) ? 'Перед оплатой проверьте этот счёт в кассе: фото в чате может устареть.' : '',
+      activeInvoice(order) && !payable(order)
         ? 'QR временно недоступен. Пока не отправляйте платёж; проверьте этот счёт в кассе.' : '',
       order.phase === 'confirming' ? 'Не отправляйте платёж повторно.' : '',
     ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
@@ -255,17 +248,6 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
       await ctx.answerCallbackQuery({ text: 'Отменён' });
     } catch (e) {
       await ctx.answerCallbackQuery({ text: safeError(e), show_alert: true });
-    }
-  });
-
-  bot.callbackQuery(/^sim:(\d+)$/, roleGuard(['owner', 'barista']), async (ctx) => {
-    const order = activeOrder(ctx.match[1], ctx.from.id);
-    if (!order || config.zcash.provider !== 'mock') return ctx.answerCallbackQuery({ text: 'Демо недоступно' });
-    try {
-      await simulateDemoOrder({ cafe, watcher, id: order.id });
-      await ctx.answerCallbackQuery({ text: 'Демо-платёж принят' });
-    } catch (error) {
-      await ctx.answerCallbackQuery({ text: safeError(error), show_alert: true });
     }
   });
 
@@ -283,12 +265,8 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
       if (!canNotify(current)) return;
       const caption = invoiceCaption(current);
       const opts = { reply_markup: invoiceKeyboard(current) };
-      if (simulated) {
-        await bot.api.editMessageText(current.chat_id, current.message_id, caption, { ...opts, parse_mode: 'HTML' });
-      } else {
-        await bot.api.editMessageMedia(current.chat_id, current.message_id,
-          { type: 'photo', media: await invoiceImage(current), caption, parse_mode: 'HTML' }, opts);
-      }
+      await bot.api.editMessageMedia(current.chat_id, current.message_id,
+        { type: 'photo', media: await invoiceImage(current), caption, parse_mode: 'HTML' }, opts);
     }).catch(() => log.warn('[bot] Не удалось обновить сообщение счёта'));
     edits.set(order.id, task);
     await task;

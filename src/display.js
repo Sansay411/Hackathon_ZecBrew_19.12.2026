@@ -3,7 +3,6 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { HttpError } from './errors.js';
 import { apiError, checkedItems, privateResponse, withQr } from './api.js';
-import { simulateDemoOrder } from './services/simulation.js';
 
 /**
  * Экран клиента и самозаказ с телефона.
@@ -90,7 +89,7 @@ export function createPublicApi({ cafe, config, rates }) {
     return t;
   };
 
-  const cafeInfo = () => ({ name: config.cafeName, fiat: config.fiat, network: config.zcash.network, demo: config.zcash.provider === 'mock' });
+  const cafeInfo = () => ({ name: config.cafeName, fiat: config.fiat, network: config.zcash.network, });
   const menu = () => cafe.listMenu().map(({ id, name, emoji, category, price_fiat }) => ({ id, name, emoji, category, price_fiat }));
 
   // Экран у кассы: меню для витрины и заказ, который бариста сейчас показывает клиенту.
@@ -122,15 +121,6 @@ export function createPublicApi({ cafe, config, rates }) {
     res.json(publicOrder(await withQr(order)));
   });
 
-  // Демо без сети: «клиент оплатил» прямо с экрана самозаказа (только mock).
-  r.post('/orders/:code/simulate', async (req, res) => {
-    const token = checkToken(req);
-    if (config.zcash.provider !== 'mock') throw new HttpError(404, 'Доступно только в режиме mock');
-    const order = cafe.getOrderByCode(req.params.code);
-    if (!order || order.source !== 'self' || !safeEq(req.query.k ?? req.get('x-order-key'), orderKey(cafe, token, order))) throw new HttpError(404, 'Заказ не найден');
-    const updated = await simulateDemoOrder({ cafe, watcher: req.app.locals.watcher, id: order.id });
-    res.json(publicOrder(await withQr(updated)));
-  });
 
   r.use(apiError);
   return r;

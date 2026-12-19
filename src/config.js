@@ -12,7 +12,7 @@ export const config = {
   dbPath: env.DB_PATH || './data/zecbrew.db',
   cafeName: env.CAFE_NAME || 'ZecBrew Coffee',
   fiat: (env.FIAT || 'kzt').toLowerCase(),
-  // Курс: пусто = живой (медиана CoinGecko / Binance / Kraken), число = фиксированный (демо, офлайн).
+  // Курс: пусто = живой (медиана CoinGecko / Binance / Kraken), число = фиксированный (воспроизводимый testnet-прогон).
   fixedRate: env.ZEC_RATE ? Number(env.ZEC_RATE) : null,
   rates: {
     refreshMs: Number(env.RATE_REFRESH_MS || 60_000),
@@ -25,7 +25,7 @@ export const config = {
     network: env.ZCASH_NETWORK || 'test',
     address: env.ZCASH_ADDRESS || '',
     ufvk: env.ZCASH_UFVK || '',
-    provider: env.PAYMENT_PROVIDER || 'mock',
+    provider: env.PAYMENT_PROVIDER || 'devtool',
     rpcUrl: env.ZCASH_RPC_URL || 'http://127.0.0.1:18232',
     rpcUser: env.ZCASH_RPC_USER || '',
     rpcPassword: env.ZCASH_RPC_PASSWORD || '',
@@ -40,11 +40,6 @@ export const config = {
     syncMs: Number(env.SYNC_MS || 15000),
   },
 };
-
-// В dev-режиме без адреса подставляем заглушку, чтобы касса запускалась «из коробки».
-if (config.devAuth && config.zcash.provider === 'mock' && !config.zcash.address) {
-  config.zcash.address = 'utest1devplaceholderaddressreplacewithyourownunifiedaddress';
-}
 
 const isLocal = (url) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(url);
 

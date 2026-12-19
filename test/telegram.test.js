@@ -61,7 +61,7 @@ test('grammY guards private staff commands and does not send viewing keys or unm
   assert.equal(last('sendMessage'), undefined);
   await update(101, '/start');
   assert.match(last('sendMessage').data.text, /A &amp; &lt;B&gt;/);
-  assert.equal(last('sendMessage').data.reply_markup.inline_keyboard[0][0].web_app.url, 'https://cafe.example/');
+  assert.equal(last('sendMessage').data.reply_markup.inline_keyboard[0][0].web_app.url, 'https://cafe.example/app');
   await update(101, '/staff');
   assert.match(last('sendMessage').data.text, /Tea &amp; &lt;Co&gt;/);
   await update(102, '/key');
@@ -97,7 +97,7 @@ test('grammY guest /start and staff /screen point to self-order, never the displ
   assert.equal(new URL(display.url).searchParams.get('t'), screens.displayToken(cafe));
   assert.doesNotMatch(JSON.stringify(message), new RegExp(screens.displayToken(cafe)));
   await update(102, '/start');
-  assert.equal(last('setChatMenuButton').data.menu_button.web_app.url, 'https://cafe.example/');
+  assert.equal(last('setChatMenuButton').data.menu_button.web_app.url, 'https://cafe.example/app');
   const old = guest.searchParams.get('t');
   screens.displayToken(cafe, { rotate: true });
   await update(104, '/order');
@@ -146,7 +146,7 @@ test('Telegram guest launch reaches the shared devtool ledger and reads only its
     headers: { 'content-type': 'application/json', 'x-display-token': token, ...options.headers },
   });
   const menu = await (await request('/public/display')).json();
-  assert.equal(menu.cafe.demo, false);
+  assert.equal(menu.cafe.demo, undefined, 'no demo mode exists');
   assert.equal(menu.cafe.network, 'test');
   assert.equal(menu.order, null);
   assert.equal((await request('/report')).status, 401);
@@ -168,7 +168,7 @@ test('Telegram guest launch reaches the shared devtool ledger and reads only its
   assert.equal((await request('/public/orders/' + a.code)).status, 404);
   const order = (bill, suffix = '', method = 'GET') =>
     request('/public/orders/' + bill.code + suffix, { method, headers: { 'x-order-key': bill.key } });
-  assert.equal((await order(a, '/simulate', 'POST')).status, 404);
+  assert.ok([401, 404].includes((await order(a, '/simulate', 'POST')).status));
 
   reachable = false;
   await watcher.tick();
@@ -217,7 +217,7 @@ test('grammY does not ship local-only or dev-auth links into Telegram', async t 
   }
 });
 
-test('grammY rejects stale cart callbacks and concurrent checkout; mock never sends a wallet QR', async t => {
+test('grammY rejects stale cart callbacks and concurrent checkout; the bill is a real ZIP-321 QR', async t => {
   const { cafe, calls, last, update } = fixture(t);
   await update(102, '/new');
   const stale = last('sendMessage').message_id;
@@ -231,13 +231,12 @@ test('grammY rejects stale cart callbacks and concurrent checkout; mock never se
   const order = cafe.getOrder(cafe.listOrders()[0].id);
   assert.equal(order.items.length, 1);
   assert.equal(order.items[0].item_id, 1);
-  assert.equal(last('sendPhoto'), undefined);
-  assert.match(last('sendMessage').data.text, /Без списаний/);
-  assert.doesNotMatch(JSON.stringify(calls), /zcash:/);
+  const photo = last('sendPhoto').data;
+  assert.ok(photo, 'счёт всегда отправляется QR-кодом кошелька');
+  assert.doesNotMatch(JSON.stringify(calls.map(c => c.data?.caption ?? c.data?.text ?? '')), /Демо|Без списаний/);
+  assert.doesNotMatch(JSON.stringify(photo.reply_markup), /sim:/);
   await update(102, 'sim:' + order.id, order.message_id);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.ok(cafe.getOrder(order.id).seen_zat > 0);
-  assert.deepEqual(last('editMessageText').data.reply_markup.inline_keyboard, []);
+  assert.equal(cafe.getOrder(order.id).seen_zat, 0, 'callback имитации не существует');
 });
 
 test('grammY testnet transport replaces the invoice QR after a partial payment and retires it at confirmation', async t => {
@@ -256,11 +255,9 @@ test('grammY testnet transport replaces the invoice QR after a partial payment a
   const photo = last('sendPhoto').data;
   assert.match(photo.caption, /TAZ/);
   assert.match(photo.caption, /фото в чате может устареть/);
-  assert.equal(photo.reply_markup.inline_keyboard[1][0].web_app.url, 'https://cafe.example/');
+  assert.equal(photo.reply_markup.inline_keyboard[1][0].web_app.url, 'https://cafe.example/app#/bill/21');
   assert.match(photo.caption, /Tea &amp; &lt;Co&gt;/);
   assert.doesNotMatch(JSON.stringify(photo.reply_markup), /sim:/);
-  await update(102, 'sim:21', invoice.message_id);
-  assert.match(last('answerCallbackQuery').data.text, /недоступно/);
   const emit = async phase => {
     invoice.phase = phase;
     const edited = nextCall('editMessageMedia');
@@ -273,7 +270,7 @@ test('grammY testnet transport replaces the invoice QR after a partial payment a
   const waiting = last('editMessageMedia').data;
   assert.equal(waiting.media.media.filename, 'logo.png');
   assert.match(waiting.media.caption, /Пока не отправляйте платёж/);
-  assert.equal(waiting.reply_markup.inline_keyboard[1][0].web_app.url, 'https://cafe.example/');
+  assert.equal(waiting.reply_markup.inline_keyboard[1][0].web_app.url, 'https://cafe.example/app#/bill/21');
 
   Object.assign(invoice, { seen_zat: 400000, seen_zec: '0.004', remaining_zec: '0.005', remaining_fiat: 500,
     payment_ready: true, payment_uri: 'zcash:utest1fixture?amount=0.005' });
