@@ -33,7 +33,7 @@ const labelText = value => en ? terms.get(value) || value : value;
 const label = value => esc(labelText(value));
 const format = (value, digits = 2) => Number(value).toLocaleString(tr('ru-RU', 'en-US'), { maximumFractionDigits: digits });
 const money = (value, fiat = cafe.fiat) => `${format(value)} ${esc(currency[fiat] || fiat?.toUpperCase())}`;
-const unit = () => !cafe?.demo && cafe?.network === 'test' ? 'TAZ' : 'ZEC';
+const unit = () => cafe?.network === 'test' ? 'TAZ' : 'ZEC';
 const estimate = sum => rate > 0 ? `≈ ${format(sum / rate, 6)} ${unit()}` : '';
 const items = () => category === null ? menu : menu.filter(m => m.category === category);
 const qty = m => cart.get(m.id) || 0;
@@ -353,7 +353,7 @@ function qrPanel(o, enabled) {
         <p>${tr('Подтверждения','Confirmations')}: ${n} / ${min}<br>${tr('Не отправляйте платёж повторно.', 'Do not send a second payment.')}</p>
       </div>`;
     }
-    if (live() && !cafe.demo && remainingTime() > 0 && !hasQr(o)) {
+    if (live() && remainingTime() > 0 && !hasQr(o)) {
       return `<div class="message" role="status">${svg('clock', 30)}
         <h2>${tr('Касса проверяет сеть', 'The till is checking the network')}</h2>
         <p>${tr('QR появится после синхронизации.', 'The QR will appear after synchronization.')}</p></div>`;
@@ -366,10 +366,6 @@ function qrPanel(o, enabled) {
         : tr('Не оплачивайте этот счёт. Если уже отправили платёж, обратитесь к баристе.', 'Do not pay this invoice. If you sent a payment, contact the barista.')}</p>
     </div>`;
   }
-  // A mock provider must not present a scannable address even if the server has one.
-  if (cafe.demo) return `<div class="message" role="status">${ui3d('shield', 'demo-coin')}
-    <h2>${tr('Счёт готов к оплате', 'Invoice ready')}</h2>
-    <p>${tr('Нажмите кнопку ниже для подтверждения заказа.', 'Tap below to confirm your order.')}</p></div>`;
   return `<div class="qr-panel">
     <div class="qr"><img class="code" src="${esc(o.qr)}" alt="${tr('QR-код оплаты ZIP-321','ZIP-321 payment QR code')}"></div>
     <p>${unit() === 'TAZ' ? tr('Сканируйте кошельком Zcash (TAZ).', 'Scan with a Zcash TAZ wallet.')
@@ -381,13 +377,12 @@ function qrPanel(o, enabled) {
 function renderInvoice() {
   const o = order;
   const partial = o.phase === 'underpaid';
-  const enabled = live() && !paymentStale && !confirming() && remainingTime() > 0 && (cafe.demo || hasQr(o));
+  const enabled = live() && !paymentStale && !confirming() && remainingTime() > 0 && hasQr(o);
   const title = partial ? tr('Осталось доплатить','Balance due')
     : enabled ? tr('К оплате', 'Amount due') : tr('Сумма счёта','Invoice amount');
   let dock = '';
   if (selfOrder) {
     if (!live()) dock = `<button class="action" data-new>${tr('Новый заказ', 'New order')}</button>`;
-    else if (enabled && cafe.demo) dock = `<button class="action" data-sim>${svg('wallet', 19)} ${tr('Оплатить заказ','Pay order')}</button>`;
     else if (enabled && /^zcash:/i.test(o.payment_uri)) {
       // Telegram's WebView may block custom schemes. Always offer an exact ZIP-321 copy.
       dock = tg?.initData
@@ -521,27 +516,26 @@ async function boot() {
   } catch (e) { renderError(e.status); }
 }
 
-async function submit(simulate) {
-  if (busy || (simulate && (!cafe.demo || !live() || paymentStale || confirming() || !remainingTime()))) return;
-  if (!simulate && (step !== 'cart' || !cart.size)) return;
+async function submit() {
+  if (busy || step !== 'cart' || !cart.size) return;
   busy = true;
   const generation = visibilityGeneration;
   syncTelegram();
   app.setAttribute('aria-busy','true');
   app.querySelectorAll('button').forEach(b => { b.disabled = true; });
-  const submitButton = $(simulate ? '[data-sim]' : '[data-checkout]');
+  const submitButton = $('[data-checkout]');
   submitButton.textContent = tr('Проверяем…', 'Checking…');
   try {
-    const o = simulate ? await api(orderPath('/simulate'), {}) : await api('/orders', {
+    const o = await api('/orders', {
       items: [...cart].map(([id, qty]) => ({ id, qty })), tip_fiat: gratuity(),
     });
-    if (!o?.code || (!simulate && !o.key)) throw new Error();
-    if (!simulate) { remember(o); cart.clear(); }
+    if (!o?.code || !o.key) throw new Error();
+    remember(o); cart.clear();
     accept(o, true, generation);
     notice(false);
   } catch (err) {
     if (err.status === 403) return renderError(403);
-    if (simulate) { suspendPayment(); notice(true); } else renderCart();
+    renderCart();
     toast(err.status === 429
       ? tr('Слишком много заказов. Обратитесь к баристе.', 'Too many orders. Ask your barista.')
       : err.status === 400
@@ -607,7 +601,6 @@ document.addEventListener('click', async e => {
       toast(tr('Скопируйте выделенный текст', 'Copy the selected text'));
     }
   }
-  if (b.matches('[data-sim]')) return submit(true);
   if (b.matches('[data-new]')) {
     b.disabled = true;
     clearTimeout(pollTimer);

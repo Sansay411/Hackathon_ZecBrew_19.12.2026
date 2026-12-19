@@ -47,6 +47,12 @@ export async function initTelegram() {
 
 // Refined single-stroke icon system aligned across site, Mini App, POS & guest display.
 const paths = {
+  zec: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 8h7l-7 8h7M12 5.5V8m0 8v2.5',
+  node: 'M12 3 20 7.5v9L12 21l-8-4.5v-9ZM12 12l8-4.5M12 12v9M12 12 4 7.5',
+  users: 'M16 20v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V20M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm13 9v-1.5a4 4 0 0 0-3-3.9M16 4.1a3.5 3.5 0 0 1 0 6.8',
+  grid: 'M4 4h6v6H4Zm10 0h6v6h-6ZM4 14h6v6H4Zm10 0h6v6h-6Z',
+  external: 'M14 4h6v6m0-6-9 9M18 14v4q0 2-2 2H6q-2 0-2-2V8q0-2 2-2h4',
+  bolt: 'M13 2 4 14h7l-1 8 9-12h-7Z',
   search: 'M15.5 15.5 21 21M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 0 1 15 0Z',
   cup: 'M3 9h14v4a7 7 0 0 1-14 0ZM17 10h1.5a2.75 2.75 0 0 1 0 5.5h-2M3 21h15M7 6c-2-2 2-2 0-4M12 6c-2-2 2-2 0-4',
   receipt: 'M4.5 3.5 7 5l2.5-1.5L12 5l2.5-1.5L17 5l2.5-1.5v17L17 19l-2.5 1.5L12 19l-2.5 1.5L7 19l-2.5 1.5ZM8 9h8m-8 4h5',

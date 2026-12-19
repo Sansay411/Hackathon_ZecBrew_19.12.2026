@@ -6,21 +6,30 @@
 
 **Артём (Sansay)** defined the café workflow, product requirements and visual direction, and reviewed the interface through successive iterations. The project is in pre-event development.
 
-**AI disclosure.** Claude and OpenAI coding assistants (including Codex) generated substantial parts of the server, Mini App, Zcash adapters, tests, visual assets and documentation. They also helped debug and revise the implementation. The software has not had an independent security audit.
+**AI disclosure.** Claude and OpenAI coding assistants (including Codex) generated substantial parts of the server, Mini App, Zcash adapters, tests, visual assets and documentation. They also helped debug and revise the implementation. The 3D product renders in `web/assets/3d` come from the Blender studio pipeline (`scripts/render-zecbrew-studio.py`, models in `web/3d/models`); the logo prompts are in `web/assets/icon-prompts.json`. <!-- TODO(автор): уточните, каким инструментом перерисованы рендеры 19.12. --> During the event, Claude (Anthropic) wrote the new till/Mini App (`web/app.html`, `web/ui/`), the public site (`web/index.html`) and the removal of payment simulation. The software has not had an independent security audit.
 
-**Development history.** All work in this snapshot predates the 19–20 December 2026 Build Weekend. This includes the till, QR and watcher (`f3d191e`), guest and Telegram flows (`5610404`), 3D assets, testnet integration, reconciliation, hardening, tests and documentation. No event-period changes have been made yet.
+**Fonts and third-party assets.** Onest, Unbounded, JetBrains Mono, Golos Text and Cormorant Garamond are bundled locally under the SIL Open Font License 1.1 (see [web/assets/FONTS.md](web/assets/FONTS.md)). npm dependencies are listed in [package.json](package.json): express, grammy, qrcode, three (all MIT). `zcash-devtool` (MIT/Apache-2.0) is an external binary, not vendored.
+
+**Development history.** The project was started before the 19–20 December 2026 Build Weekend. Everything up to commit `83ed1aa` (17 Dec) is pre-event: the till, QR and watcher (`f3d191e`), guest and Telegram flows (`5610404`), testnet integration, reconciliation, hardening, tests and documentation.
+
+Made during the event (19 Dec, from 11:00 Astana):
+- `2f870ec`: snapshot of local work done on the morning of 19 Dec (files modified 10:30–12:43 Astana): readiness gate that hides the QR until the view-only wallet has scanned to the tip, light guest-screen redesign, new fonts and re-rendered 3D assets, docs. `72ce6b6` only normalizes line endings.
+- Removal of every payment simulation: no `/simulate` routes, no mock provider in the running server, no Telegram Serverless demo.
+- New dark till / Mini App with tabs Меню, Счёт, Заказы, Zcash, Выручка, Управление, a live chain-status indicator and a public site.
 
 ## Description
 
 A barista rings up two espressos in tenge. Two customers can owe the same amount, so the till needs to identify **which bill** was paid, not just how much arrived. The testnet checkout assigns a receiving address to each bill. The buyer signs in their wallet; the café checks incoming payments without handling spending keys.
 
-| Entry point | What you can try | Funds |
-|---|---|---|
-| [Public Telegram Mini App](https://t.me/ZecBrewDemoBot) | Personal practice order, split payment and receipt | Simulation only; no wallet |
-| `npm run demo` | Local till, role switcher, guest display, self-order and reports | Mock provider; no transfer |
-| `npm run testnet` | Local till and view-only wallet on Zcash testnet | Requires an actual TAZ transfer by the buyer; [evidence pending](#demo) |
+There is **no demo or simulated payment mode**. An order becomes «Оплачено» only after the café's view-only wallet decrypts a matching Orchard note on Zcash testnet and it reaches the configured confirmations. The server refuses to start with `PAYMENT_PROVIDER=mock` (that class exists only as a unit-test double).
 
-The Express service keeps a shared SQLite ledger. A **barista** issues bills and follows current orders. An **accountant** reviews receipts and exports reports. The **owner** can also manage the menu and staff. The Telegram Serverless preview has its own per-user storage, not this ledger.
+| Entry point | What it is |
+|---|---|
+| `http://localhost:3001/` | Public site: menu, how payment works, privacy model, live testnet height |
+| `http://localhost:3001/app` | Till and Telegram Mini App: Меню → Счёт (QR, address, memo, confirmations, txid) → Заказы, Zcash, Выручка, Управление |
+| `http://localhost:3001/customer?...` | Guest display at the counter and self-order from a table QR |
+
+The Express service keeps a shared SQLite ledger. A **barista** issues bills and follows current orders. An **accountant** reviews receipts, reconciliation and exports reports. The **owner** can also manage prices, stop-list, staff and guest screens.
 
 ## Zcash Integration
 
@@ -39,27 +48,17 @@ Use **Node.js 22.13 or newer** with npm and built-in `node:sqlite`. From the dir
 npm ci
 ```
 
-This installs Express, grammY, QRCode, three.js and build tooling from [the lockfile](package-lock.json). The external wallet CLI is not bundled. ZecBrew is [MIT-licensed](LICENSE). On Windows PowerShell use `npm.cmd` in place of `npm`. No account or wallet is needed for the local demo.
+This installs Express, grammY, QRCode and three.js from [the lockfile](package-lock.json). The external wallet CLI is not bundled. ZecBrew is [MIT-licensed](LICENSE). On Windows PowerShell use `npm.cmd` in place of `npm`. Running the till needs a testnet view-only wallet (below); there is no wallet-free mode.
 
 For testnet only, follow [the testnet setup](docs/TESTNET.md) for the external CLI, an isolated view-only wallet, network access and a **separate** testnet payer with TAZ. Check that the payer's build explicitly supports **testnet, Orchard and ZIP-321**. Do not assume a regular Zashi/Zodl installation supports TAZ.
 
 ## Running
 
-**Local walkthrough.** Open a fresh PowerShell session. These overrides set a fixed example rate and a temporary in-memory database:
-
-```powershell
-$env:ZEC_RATE = '150000'
-$env:DB_PATH = ':memory:'
-npm.cmd run demo
-```
-
-On macOS/Linux: `ZEC_RATE=150000 DB_PATH=:memory: npm run demo`. Open [the till](http://127.0.0.1:3000). Use another browser window for the guest display or table QR link from the owner's settings. Never expose the development role switcher to a network. Stop with Ctrl+C and close this shell before changing modes.
-
 **Local testnet.** Start in a clean shell and follow the [step-by-step guide](docs/TESTNET.md).
 
 1. Run `npm run testnet:network` for a network-only check. Copy [env.testnet.example](env.testnet.example) to `env.testnet` only if absent.
 2. Set `DEVTOOL_BIN` and the dedicated testnet `ZCASH_UFVK` privately. The launcher reads the starting address from the wallet if `ZCASH_ADDRESS` is empty. This is not the invoice address.
-3. Keep `PAYMENT_PROVIDER=devtool`, `ZCASH_NETWORK=test`, at least one confirmation, zero tolerance and isolated storage for each café viewing key. Leave `BOT_TOKEN` empty for the local role switcher. Run these commands in order, stopping on any failure:
+3. Keep `PAYMENT_PROVIDER=devtool`, `ZCASH_NETWORK=test`, at least one confirmation, zero tolerance and isolated storage for each café viewing key. The template uses `PORT=3001`, `DB_PATH=./data/testnet.db` and `DEVTOOL_WALLET_DIR=./data/viewonly-wallet` (all inside the git-ignored `data/`). Leave `BOT_TOKEN` empty for the local role switcher (`DEV_AUTH=1`, loopback only). Run these commands in order, stopping on any failure:
 
 ```sh
 npm run testnet:init
@@ -67,35 +66,30 @@ npm run testnet:check
 npm run testnet
 ```
 
-Wait for wallet sync, then create a fresh bill. At the example rate of 100,000 ₸ per TAZ, one 900 ₸ espresso requests **0.009 TAZ**. On the buyer's device, check the test network, recipient, amount and memo before personally approving a TAZ transfer. Wait for sync and the configured confirmations. If a transaction was sent but the till has not updated, **do not pay twice**; check the wallet and synchronization first.
+Open [localhost:3001/app](http://localhost:3001/app). The header pill turns green with the current block height once the wallet has scanned to the tip; until then the **Счёт** tab shows «Касса сверяется с сетью» instead of a QR. Then create a fresh bill. At the example rate of 100,000 ₸ per TAZ, one 900 ₸ espresso requests **0.009 TAZ**. On the buyer's device, check the test network, recipient, amount and memo before personally approving a TAZ transfer. Wait for sync and the configured confirmations. If a transaction was sent but the till has not updated, **do not pay twice**; check the wallet and synchronization first.
 
 After settlement, open a second clean terminal in the project directory and run `npm run testnet:check -- --tx <TXID>` with the payer's full 64-hex transaction ID (replace the brackets too).
 
-**Optional Telegram integration.** This is a persistent Node service. Never connect it to the Serverless preview bot.
+**Optional Telegram integration.** This is a persistent Node service; use a bot token that belongs only to this service.
 
 1. On a persistent Node host, serve the Mini App and its API at the same public HTTPS origin (set `PUBLIC_URL` to the origin, with no path). Terminate TLS at the host or reverse proxy, and keep the raw Node port private. Configure a separate bot's `BOT_TOKEN`, `OWNER_TG_IDS` and `DEV_AUTH=0` privately. Do not expose local role switching. Use a distinct `DB_PATH` for each authentication mode, provider and network.
-2. For TAZ, configure a view-only wallet and run the testnet preflight and launcher above on that host (`PAYMENT_PROVIDER=devtool`, `ZCASH_NETWORK=test`). Only the buyer's separate wallet signs and sends. A `mock` deployment stays a simulation, even though it opens in Telegram.
+2. For TAZ, configure a view-only wallet and run the testnet preflight and launcher above on that host (`PAYMENT_PROVIDER=devtool`, `ZCASH_NETWORK=test`). Only the buyer's separate wallet signs and sends. The bot's menu button opens `PUBLIC_URL/app` for staff.
 3. In a private chat with the Node bot, `/start` opens the guest or staff flow. `/order` gets the current self-order link and includes a browser fallback. Staff `/screen` provides the table QR and a separate private counter display. Share only the table QR with customers. A wallet link may need to be copied out of Telegram or scanned from a second screen. Use the current QR in the Mini App; an older chat photo can keep showing an outdated invoice.
 4. Upgrading from an older shared-token build? The owner should select **Сменить ссылки** once and reprint the table QR.
-
-For the separate Serverless preview, `npm run tg:build` prepares the bundle locally without publishing it.
 
 ## Testing
 
 Run `npm test`. The default suite uses local fixtures for request parsing, payment states, role checks, Telegram authentication, guest isolation and wallet data. The opt-in `LIVE=1 npm test` connectivity test only checks a node, **not a payment**.
 
-| Local demo step at the fixed rate above | Expected result |
-|---|---|
-| As **Бариста**, add two **Эспрессо** and issue one bill | 1,800 ₸ ÷ 150,000 = 0.012 mock ZEC |
-| Choose **Внести половину** | 0.006 remains; the bill stays open |
-| Choose **Внести остаток** and wait for confirmation | One paid bill, not two |
-| Switch to **Бухгалтер → Выручка** | One 1,800 ₸ receipt. The barista does not have report access. |
+Payment states (partial payment, mempool, confirmations, late and over-payment) are covered by tests that feed notes into a test-only provider double; there is no way to trigger them from the UI.
 
 **Testnet acceptance:** issue two same-value bills, verify distinct addresses, pay only the first in TAZ and confirm only that bill closes. Compare the payer's TXID, the fresh wallet report and an independent testnet source. Check shielded amount and memo locally. A mock receipt, network ping or QR image cannot substitute for this check.
 
 ## Limitations
 
 - No completed end-to-end TAZ payment is documented yet. This is a testnet prototype, not a mainnet checkout.
+- Without a synced view-only wallet and `zcash-devtool` the till cannot issue bills: there is intentionally no offline or simulated mode for judges.
+- The guest screen (`/customer`) still uses the light pre-redesign style.
 - A delayed sync, stale rate or unavailable wallet may delay settlement or block a new bill. A wallet snapshot is not independent proof of finality.
 - The café service is single-shop and needs persistent local storage. Refunds require manual review; the till cannot sign transactions.
 - The legacy RPC path is separate from the per-invoice devtool flow. A local role selector is for trusted loopback testing only, not staff authentication in production.
@@ -103,5 +97,5 @@ Run `npm test`. The default suite uses local fixtures for request parsing, payme
 ## Demo
 
 - **Video:** not recorded yet. [2:45 recording plan and submission checklist](docs/DEMO-SCRIPT.md).
-- **Application:** [@ZecBrewDemoBot](https://t.me/ZecBrewDemoBot) is an interactive simulation, separate from the local testnet service.
+- **Application:** run locally per [Running](#running). The former Serverless simulation bot is retired and must not be used as evidence.
 - **Testnet TXID:** pending. After an independently confirmed TAZ payment and permission to disclose it, replace this line with the full 64-hex TXID, UTC date, block height and verified testnet explorer link. Do not publish private wallet details or a simulated ID.

@@ -92,6 +92,16 @@ export function createPublicApi({ cafe, config, rates }) {
   const cafeInfo = () => ({ name: config.cafeName, fiat: config.fiat, network: config.zcash.network, });
   const menu = () => cafe.listMenu().map(({ id, name, emoji, category, price_fiat }) => ({ id, name, emoji, category, price_fiat }));
 
+  // Открытая витрина сайта: меню, курс и высота сети. Без заказов, адресов и токенов.
+  r.get('/storefront', (req, res) => {
+    const rt = rates?.status?.() || {};
+    const w = req.app.locals.watcher;
+    res.json({
+      cafe: cafeInfo(), menu: menu(), rate: rt.fresh ? rt.rate : null,
+      chain: { tip: w?.status?.tip ?? null, synced: Boolean(w?.readyForPayment?.()), provider: config.zcash.provider === 'mock' ? 'none' : config.zcash.provider },
+    });
+  });
+
   // Экран у кассы: меню для витрины и заказ, который бариста сейчас показывает клиенту.
   r.get('/display', async (req, res) => {
     const token = checkToken(req);

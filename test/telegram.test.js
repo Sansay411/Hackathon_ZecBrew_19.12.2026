@@ -73,7 +73,7 @@ test('grammY guards private staff commands and does not send viewing keys or unm
   cafe.emit('unmatched', { memo: 'private-note', txid: 'private-tx' });
   await new Promise(resolve => setImmediate(resolve));
   assert.doesNotMatch(JSON.stringify(calls), /private-note|private-tx/);
-  assert.doesNotMatch(readFileSync(new URL('../web/app.js', import.meta.url), 'utf8'), /viewing-key|ufvk/i);
+  assert.doesNotMatch(readFileSync(new URL('../web/ui/app.js', import.meta.url), 'utf8'), /viewing-key|ufvk/i);
 });
 
 test('grammY guest /start and staff /screen point to self-order, never the display secret', async t => {

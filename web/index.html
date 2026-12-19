@@ -3,31 +3,107 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>ZecBrew · Кофейня</title>
+  <title>ZecBrew · Кофейня, которая принимает shielded ZEC</title>
+  <meta name="description" content="ZecBrew — касса кофейни в Telegram. Гость платит Zcash по QR, касса видит оплату ключом просмотра, выручка не публикуется в блокчейне." />
+  <meta name="theme-color" content="#0a0807" />
   <link rel="icon" href="/assets/favicon.png" />
   <link rel="apple-touch-icon" href="/assets/icon-192.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="theme-color" content="#f7f3ec" />
   <link rel="preload" href="/assets/fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="/assets/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
-  <script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js" } }</script>
-  <link rel="stylesheet" href="/theme.css" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="preload" href="/assets/cormorant-italic-cyr.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/ui/tokens.css" />
+  <link rel="stylesheet" href="/ui/site.css" />
 </head>
-<body class="till">
-  <div id="devbar" hidden></div>
-  <header id="workspace" hidden>
-    <div id="brand"></div>
-    <nav id="tabbar" aria-label="Разделы" hidden></nav>
-    <div id="quick"></div>
+<body>
+  <header class="nav" id="nav">
+    <a class="brand" href="#top" aria-label="ZecBrew"><img src="/assets/logo.png" alt="" width="36" height="36" /><span><b>ZecBrew</b> <i class="italic">coffee</i></span></a>
+    <nav aria-label="Разделы">
+      <a href="#menu">Меню</a><a href="#how">Как платить</a><a href="#privacy">Приватность</a><a href="#business">Для кофейни</a>
+    </nav>
+    <span class="live" id="live"><i></i><b>Testnet</b><span>подключаемся…</span></span>
+    <a class="cta sm" href="/app">Открыть кассу</a>
   </header>
-  <main id="app">
-    <div class="splash" role="status" aria-label="Загружаем кассу"><img src="/assets/logo.png" alt="" /><div class="spinner"></div></div>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow reveal">Zcash · Kazakhstan · Build Weekend</p>
+        <h1 class="reveal">Кофе, который<br /><i class="italic">не выдаёт</i> вашу выручку</h1>
+        <p class="lead reveal">Бариста выставляет счёт в Telegram, гость платит shielded ZEC по QR, касса сама видит оплату ключом просмотра. Ни терминала, ни публичной истории платежей.</p>
+        <div class="hero-cta reveal">
+          <a class="cta" href="/app">Открыть кассу <span aria-hidden="true">→</span></a>
+          <a class="ghost-cta" href="#how">Как это работает</a>
+        </div>
+        <dl class="hero-facts reveal">
+          <div><dt>≈ 75 с</dt><dd>до подтверждения</dd></div>
+          <div><dt>0</dt><dd>ключей траты на сервере</dd></div>
+          <div><dt>1 адрес</dt><dd>на каждый счёт</dd></div>
+        </dl>
+      </div>
+      <div class="hero-art" id="art" aria-hidden="true">
+        <div class="stage studio">
+          <span class="beam"></span>
+          <svg class="steam" viewBox="0 0 120 160"><path d="M40 150c-14-26 16-38 2-66-10-20 8-34 0-54"/><path d="M64 150c-14-26 16-38 2-66-10-20 8-34 0-54"/><path d="M88 150c-14-26 16-38 2-66-10-20 8-34 0-54"/></svg>
+          <img class="cup" src="/assets/3d/cappuccino.webp" alt="" width="512" height="512" fetchpriority="high" />
+          <span class="plinth"></span>
+          <img class="coin" src="/assets/3d/zec_coin.webp" alt="" width="200" height="200" />
+        </div>
+        <div class="float-card">
+          <small>Как выглядит счёт</small>
+          <b>ZB-7Q2K4M</b>
+          <span class="fc-amt">0,014 <em>TAZ</em></span>
+          <span class="fc-steps"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span>
+          <span class="fc-note">ждём 1 подтверждение</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="marquee" aria-hidden="true"><div class="track" id="track"></div></div>
+
+    <section class="block" id="menu">
+      <header class="block-head reveal"><p class="eyebrow">Меню</p><h2>Сварено <i class="italic">сегодня</i></h2>
+        <p>Цены в тенге. Сумма в Zcash фиксируется в счёте по живому курсу на 15 минут.</p></header>
+      <div class="tabs reveal" id="tabs" role="tablist"></div>
+      <div class="menu-grid" id="menu-grid"></div>
+    </section>
+
+    <section class="block" id="how">
+      <header class="block-head reveal"><p class="eyebrow">Оплата</p><h2>Четыре шага <i class="italic">без терминала</i></h2></header>
+      <ol class="how">
+        <li class="reveal"><span class="n">01</span><img src="/assets/3d/receipt.webp" alt="" width="120" height="120" loading="lazy" /><h3>Счёт в Telegram</h3><p>Бариста отмечает напитки. Касса выдаёт новый адрес Orchard и QR по ZIP-321 с суммой и кодом заказа в memo.</p></li>
+        <li class="reveal"><span class="n">02</span><img src="/assets/3d/zec_coin.webp" alt="" width="120" height="120" loading="lazy" /><h3>Гость сканирует</h3><p>Zashi, Zingo или любой Zcash-кошелёк подставляет сумму и memo. Гость подтверждает перевод у себя.</p></li>
+        <li class="reveal"><span class="n">03</span><img src="/assets/3d/vault.webp" alt="" width="120" height="120" loading="lazy" /><h3>Касса видит ноту</h3><p>View-only кошелёк синхронизирует компактные блоки через lightwalletd и расшифровывает входящую ноту ключом просмотра.</p></li>
+        <li class="reveal"><span class="n">04</span><img src="/assets/3d/shield.webp" alt="" width="120" height="120" loading="lazy" /><h3>Оплачено в сети</h3><p>После подтверждения заказ закрывается сам, бариста получает вибро-отклик, бухгалтер видит запись в сверке.</p></li>
+      </ol>
+    </section>
+
+    <section class="block" id="privacy">
+      <header class="block-head reveal"><p class="eyebrow">Приватность</p><h2>Что видит <i class="italic">мир</i>, а что касса</h2></header>
+      <div class="compare reveal">
+        <div class="col bad"><h3>Прозрачная криптовалюта</h3><ul>
+          <li>Выручка кафе видна любому по адресу</li><li>История каждого гостя связана с вашим адресом</li><li>Конкуренты считают ваши продажи по часам</li><li>Сумма и комментарий публичны</li></ul></div>
+        <div class="col good"><h3>ZecBrew на Zcash</h3><ul>
+          <li>Сумма и memo зашифрованы в shielded-пуле</li><li>Новый адрес на каждый счёт, платежи не связываются</li><li>Бухгалтер получает сверку по ключу просмотра</li><li>Ключ траты не покидает кошелёк владельца</li></ul></div>
+      </div>
+    </section>
+
+    <section class="block" id="business">
+      <header class="block-head reveal"><p class="eyebrow">Для кофейни</p><h2>Три роли, <i class="italic">одна касса</i></h2></header>
+      <div class="roles">
+        <article class="reveal"><h3>Бариста</h3><p>Меню, счёт с QR, статус оплаты и экран для гостя. Видит только свою смену.</p><ul><li>Счёт за 3 касания</li><li>Частичная оплата и QR на остаток</li><li>Отмена с проверкой поступлений</li></ul></article>
+        <article class="reveal"><h3>Бухгалтер</h3><p>Выручка в ₸ и ZEC, курсовая разница, сверка с цепочкой и CSV.</p><ul><li>Каждая нота с txid и блоком</li><li>Платежи без заказа отдельно</li><li>Ссылка на обозреватель</li></ul></article>
+        <article class="reveal"><h3>Владелец</h3><p>Цены, стоп-лист, команда по Telegram ID и QR самозаказа на столики.</p><ul><li>Только ключ просмотра на сервере</li><li>Смена ссылок экранов в одно касание</li><li>Роли проверяются на сервере</li></ul></article>
+      </div>
+      <div class="tech reveal"><span>ZIP-321</span><span>ZIP-302 memo</span><span>Orchard</span><span>Unified Viewing Key</span><span>lightwalletd</span><span>Telegram Mini App</span></div>
+    </section>
+
+    <section class="final studio reveal">
+      <h2>Попробуйте на <i class="italic">testnet</i></h2>
+      <p>Нужен кошелёк с TAZ из крана fauzec.com. Настоящий перевод, настоящий блок, без настоящих денег.</p>
+      <div class="hero-cta"><a class="cta" href="/app">Открыть кассу</a><a class="ghost-cta" href="https://github.com/Sansay411/zecbrew" rel="noopener">Исходный код</a></div>
+    </section>
   </main>
-  <button id="mainbtn" class="main-button" hidden></button>
-  <span id="updates" class="sr" role="status" aria-atomic="true"></span>
-  <div id="toast" role="status"></div>
-  <script type="module" src="/app.js"></script>
-  <script type="module" src="/scene3d.js"></script>
+  <footer class="foot"><span>© ZecBrew · MIT</span><span>Testnet-сборка для Zcash Build Weekend. Не отправляйте mainnet ZEC.</span></footer>
+  <script type="module" src="/ui/site.js"></script>
 </body>
 </html>

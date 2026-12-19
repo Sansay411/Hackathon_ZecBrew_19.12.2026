@@ -176,6 +176,7 @@ export function createApi({ cafe, config, watcher, rates }) {
       lastSyncAt: watcher.status.lastSyncAt ?? null,
       tip: watcher.status.tip ?? null,
       lastError: watcher.status.lastError ? 'Нет синхронизации с сетью' : null,
+      viewingKey: ['owner', 'accountant'].includes(req.role) ? Boolean(config.zcash.ufvk) : undefined,
     });
   });
 
