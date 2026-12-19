@@ -48,7 +48,7 @@ const zecStr = (zat) => (zat / 1e8).toFixed(8).replace(/\.?0+$/, '').replace('.'
 const photo = (item, cls = 'ph') => {
   const name = iconName(item);
   return name
-    ? `<img class="${cls} photo" src="/assets/gen/${name}.webp" alt="" decoding="async" loading="lazy" />`
+    ? `<img class="${cls}" src="/assets/3d/${name}.webp" alt="" decoding="async" loading="lazy" />`
     : `<span class="${cls} ph-emoji" aria-hidden="true">${esc(item.emoji || '☕')}</span>`;
 };
 
@@ -487,11 +487,11 @@ function billHtml(o, canAct) {
       <div class="qr-frame"><img src="${o.qr}" alt="QR-код ZIP-321: ${zecLabel(left)} ${unit()} на адрес кассы" width="280" height="280" /><span class="scan"></span><span class="qr-logo"><img src="/assets/logo.png" alt="" /></span></div>
       <div class="qr-meta"><span>${svg('shield', 14)} ZIP-321 · Orchard</span><span class="num" data-cd>${cd.text}</span></div>
     </div>` : done
-    ? `<div class="paid-mark"><span class="ring"></span><span class="ring r2"></span><img class="medal" src="/assets/gen/coin.webp" alt="" width="180" height="180" /><i>${svg('check', 34)}</i></div>`
+    ? `<div class="paid-mark"><span class="ring"></span><span class="ring r2"></span><img src="/assets/3d/zec_coin.webp" alt="" width="180" height="180" /><i>${svg('check', 34)}</i></div>`
     : o.phase === 'confirming'
       ? `<div class="wait-mark"><svg viewBox="0 0 120 120" class="orbit" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle cx="60" cy="60" r="52" class="arc"/></svg><img src="/assets/3d/zec_coin.webp" alt="" width="120" height="120" /></div>`
       : syncing
-        ? `<div class="wait-mark sync"><img class="sync-gif" src="/assets/gen/syncing.gif" alt="" width="240" height="240" />${svg('node', 44)}</div>`
+        ? `<div class="wait-mark sync"><svg viewBox="0 0 120 120" class="orbit" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle cx="60" cy="60" r="52" class="arc"/></svg>${svg('node', 44)}</div>`
         : `<div class="wait-mark mute">${svg(o.status === 'cancelled' ? 'close' : 'clock', 48)}</div>`;
 
   return `<div class="bill ${ph.cls}" data-sig="${esc(sig(o))}">

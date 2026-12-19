@@ -17,7 +17,7 @@ let cat = 'all';
 
 function img(m, cls) {
   const n = iconName(m);
-  return n ? `<img class="${cls} photo" src="/assets/gen/${n}.webp" alt="" loading="lazy" decoding="async" />` : '';
+  return n ? `<img class="${cls}" src="/assets/3d/${n}.webp" alt="" loading="lazy" decoding="async" />` : '';
 }
 function drawMenu() {
   const unit = data.cafe.network === 'main' ? 'ZEC' : 'TAZ';
