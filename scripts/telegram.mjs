@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import net from 'node:net';
 import { buildMiniApp } from './tg-build.mjs';
-import { helperEnv, tillEnv, childResult, tunnelAddress, superviseSession } from './telegram-runtime.mjs';
+import { helperEnv, tillEnv, childResult, tunnelAddress, superviseSession, stageStaticProject, staticPublishSpec, rememberStaticPublish, waitForTill } from './telegram-runtime.mjs';
 
 const PORT = 3001;
 const children = new Set();
@@ -26,6 +26,7 @@ process.once('SIGTERM', stop);
 
 async function main() {
   const env = process.env;
+  const root = process.cwd();
   if (!env.BOT_TOKEN || !env.OWNER_TG_IDS) throw new Error('Set BOT_TOKEN and OWNER_TG_IDS in env.telegram first.');
   await new Promise((resolve, reject) => {
     const probe = net.createServer().once('error', () => reject(new Error('Local port 3001 is busy.')))
@@ -37,28 +38,35 @@ async function main() {
     const url = await tunnelAddress(tunnel.child, tunnel.exited);
     if (isStopping()) return;
     console.log('Public address:', url);
-    let miniAppUrl = '';
-    if (env.ZECBREW_TGCLOUD_TOKEN) {
+    const botId = env.BOT_TOKEN.split(':')[0];
+    const publish = Boolean(env.ZECBREW_TGCLOUD_TOKEN);
+    if (publish && (!/^\d+$/.test(botId) || !env.ZECBREW_TGCLOUD_TOKEN.startsWith('app'+botId+':'))) {
+      throw new Error('Bot and hosted Mini App credentials identify different destinations.');
+    }
+    const miniAppUrl = publish ? 'https://app' + botId + '.tgcloud.ai' : '';
+    const npx = env.npm_execpath && join(dirname(env.npm_execpath), 'npx-cli.js');
+    if (publish && (!npx || !existsSync(npx))) throw new Error('Run npm run telegram to use the configured hosted Mini App.');
+    if (publish) {
       staging = await mkdtemp(join(tmpdir(), 'zb-telegram-'));
-      const bundle = join(staging, 'tg-app');
+      const bundle = await stageStaticProject(root, staging);
       await buildMiniApp(url, bundle);
       if (isStopping()) return;
-      // No shell interpolation/ambient npm secrets. Use the npx JS entry of our npm installation.
-      const npx = env.npm_execpath && join(dirname(env.npm_execpath), 'npx-cli.js');
-      if (npx && existsSync(npx)) {
-        const deploy = start(process.execPath, [npx, '--yes', '@tgcloud/cli@0.3.0', 'push', bundle],
-          { stdio: ['ignore', 'inherit', 'inherit'], env: { ...helperEnv(env), TGCLOUD_TOKEN: env.ZECBREW_TGCLOUD_TOKEN } });
+    }
+    const till = start(process.execPath, ['scripts/zcash-check.mjs', '--testnet', '--start'],
+      { stdio: 'inherit', env: tillEnv(env, url, miniAppUrl, PORT) });
+    await waitForTill({ url, miniAppUrl, exited: till.exited, isStopping });
+    if (isStopping()) return;
+    if (publish) {
+      const { args, options } = staticPublishSpec(npx, staging, env);
+        const deploy = start(process.execPath, args, options);
         const timer = setTimeout(() => deploy.child.kill(), 90000);
         let code;
         try { code = await deploy.exited; } finally { clearTimeout(timer); }
         if (isStopping()) return;
-        if (code === 0) miniAppUrl = 'https://app' + env.BOT_TOKEN.split(':')[0] + '.tgcloud.ai';
-      }
-      if (!miniAppUrl) console.warn('Hosted screens not updated: using this session’s tunnel directly.');
+        if (code !== 0) throw new Error('Hosted Mini App update failed. No replacement public destination was selected.');
+        try { await rememberStaticPublish(root, staging); }
+        catch { console.warn('Hosted screens updated, but their revision metadata could not be saved locally.'); }
     }
-    if (isStopping()) return;
-    const till = start(process.execPath, ['scripts/zcash-check.mjs', '--testnet', '--start'],
-      { stdio: 'inherit', env: tillEnv(env, url, miniAppUrl, PORT) });
     const code = await till.exited;
     if (code) throw new Error('Till process stopped. Check the preflight/startup diagnostic above.');
   };

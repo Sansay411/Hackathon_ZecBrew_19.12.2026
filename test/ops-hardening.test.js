@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, assertLedgerScope } from '../src/db.js';
 import { listenHost, unsafeConfigError } from '../src/config.js';
 import { botIntro, money } from '../src/bot.js';
-import { helperEnv, tillEnv, telegramLedger, tunnelAddress, childResult, superviseSession } from '../scripts/telegram-runtime.mjs';
+import { helperEnv, tillEnv, telegramLedger, tunnelAddress, childResult, superviseSession, stageStaticProject, staticPublishSpec, rememberStaticPublish, waitForTill } from '../scripts/telegram-runtime.mjs';
 import { buildMiniApp } from '../scripts/tg-build.mjs';
 
 function temp(t) {
@@ -43,7 +43,7 @@ test('a fresh database is claimed once before migration; correct scope can reope
   const bytes = readFileSync(path);
   assert.throws(() => openDb(path, { scope: 'telegram:main:devtool' }), /scope/);
   assert.deepEqual(readFileSync(path), bytes);
-  assert.deepEqual(readdirSync(join(path,'..')), ['fixture.db']);
+  assert.deepEqual(readdirSync(join(path, '..')).filter(name => !name.toLowerCase().endsWith('-shm.tmp')), ['fixture.db']);
 });
 test('a tunnel helper sees no application credentials; proof command and till use the same Telegram partition', () => {
   const env = { Path: 'bins', TEMP: 'tmp', BOT_TOKEN: 'fixture-bot', ZCASH_UFVK: 'fixture-key',
@@ -84,6 +84,41 @@ test('a tunnel exit both before and after the public URL stops the paired sessio
   working.emit('exit', 23, null);
   await assert.rejects(session, /restart npm run telegram/);
   assert.equal(stops, 1);
+});
+test('hosted readiness requires the public devtool API and a protected staff branch at the stable CORS origin', async () => {
+  const calls = [];
+  const cfg = { url:'https://tunnel.invalid',miniAppUrl:'https://app100.tgcloud.ai',exited:new Promise(()=>{}),isStopping:()=>false,retryMs:1,waitMs:30 };
+  const fixture = ({ staffStatus=401, cors=cfg.miniAppUrl, provider='devtool' }={}) => async (url,opts) => {
+    calls.push(url.pathname);
+    assert.equal(opts.headers.origin,cfg.miniAppUrl);
+    if (url.pathname === '/api/public/storefront') return Response.json({ chain:{provider} });
+    return new Response(null,{ status:staffStatus, headers:{'access-control-allow-origin':cors} });
+  };
+  await waitForTill({...cfg,fetchImpl:fixture()});
+  assert.deepEqual(calls,['/api/public/storefront','/api/me']);
+  await assert.rejects(waitForTill({...cfg,fetchImpl:fixture({staffStatus:200})}),/authentication/);
+  await assert.rejects(waitForTill({...cfg,fetchImpl:fixture({cors:'https://wrong.invalid'})}),/reachable and protected/);
+  await assert.rejects(waitForTill({...cfg,fetchImpl:fixture({provider:'none'})}),/reachable and protected/);
+});
+test('hosted publisher selects exactly the staged static folder and carries revision, never credentials', async t => {
+  const root = temp(t), stage = temp(t);
+  mkdirSync(join(root, '.tgcloud'));
+  writeFileSync(join(root, 'tgcloud.jsonc'), '{"static":{"source":"tg-app"}}');
+  writeFileSync(join(root, '.tgcloud/state.json'), '{"last_known_revision":24}');
+  writeFileSync(join(root, '.tgcloud/static.json'), '{"hash":"fixture"}');
+  writeFileSync(join(root, '.tgcloud/credentials'), 'fixture-private');
+  assert.equal(await stageStaticProject(root, stage),join(stage,'tg-app'));
+  assert.equal(readFileSync(join(stage,'tgcloud.jsonc'),'utf8'), '{"static":{"source":"tg-app"}}');
+  assert.deepEqual(readdirSync(join(stage,'.tgcloud')).sort(), ['state.json','static.json']);
+  const spec=staticPublishSpec('test-npx.js',stage,{BOT_TOKEN:'not-for-cli',ZCASH_UFVK:'not-for-cli',
+    ZECBREW_TGCLOUD_TOKEN:'fixture-deployment-only', Path:'fixtures'});
+  assert.deepEqual(spec.args,['test-npx.js','--yes','@tgcloud/cli@0.3.0','push','tg-app']);
+  assert.equal(spec.options.cwd, stage);
+  assert.deepEqual(spec.options.env,{Path:'fixtures',TGCLOUD_TOKEN:'fixture-deployment-only'});
+  writeFileSync(join(stage,'.tgcloud/state.json'),'{"last_known_revision":25}');
+  await rememberStaticPublish(root,stage);
+  assert.equal(readFileSync(join(root,'.tgcloud/state.json'),'utf8'),'{"last_known_revision":25}');
+  assert.equal(readFileSync(join(root,'.tgcloud/credentials'),'utf8'),'fixture-private');
 });
 test('build-only refuses nonempty output and unsafe origins; valid build contains manifest, icons and team module', async t => {
   const dir = temp(t), safe = join(dir, 'generated');

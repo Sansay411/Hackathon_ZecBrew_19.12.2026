@@ -1,3 +1,7 @@
+import { cp, mkdir, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
 // Only the till should see wallet/bot settings. Helpers receive OS essentials;
 // only the publishing CLI additionally receives its own Telegram Serverless token.
 const osKeys = /^(path|pathext|systemroot|windir|comspec|temp|tmp|tmpdir|home|userprofile|appdata|localappdata|lang|lc_all|ssl_cert_file|ssl_cert_dir)$/i;
@@ -8,6 +12,69 @@ export function tillEnv(env, url, miniAppUrl, port) {
   return { ...helperEnv(env), ...Object.fromEntries(Object.entries(env).filter(([k]) => tillKeys.test(k))),
     PUBLIC_URL: url, MINI_APP_URL: miniAppUrl, LISTEN_HOST: '127.0.0.1', DEV_AUTH: '0', POLL_MS: '2000', SYNC_MS: '4000',
     PORT: String(port), DB_PATH: telegramLedger(env) };
+}
+
+const STATIC_METADATA = ['state.json', 'static.json'];
+// 0.3.x recognizes a static-only push only when the argument *exactly* matches
+// static.source. Stage a separate project with its own config and relative tg-app.
+export async function stageStaticProject(root, stage) {
+  const dir = join(stage, '.tgcloud');
+  await mkdir(dir);
+  await cp(join(root, 'tgcloud.jsonc'), join(stage, 'tgcloud.jsonc'));
+  for (const name of STATIC_METADATA) {
+    try { await cp(join(root, '.tgcloud', name), join(dir, name)); }
+    catch (err) { if (err.code !== 'ENOENT') throw err; }
+  }
+  return join(stage, 'tg-app');
+}
+
+export const staticPublishSpec = (npx, stage, env) => ({
+  args: [npx, '--yes', '@tgcloud/cli@0.3.0', 'push', 'tg-app'],
+  options: { cwd: stage, stdio: ['ignore', 'inherit', 'inherit'],
+    env: { ...helperEnv(env), TGCLOUD_TOKEN: env.ZECBREW_TGCLOUD_TOKEN } },
+});
+
+// Non-secret comparison metadata only. Carry server revisions back so the
+// next normal launch keeps optimistic concurrency; never copy credentials.
+export async function rememberStaticPublish(root, stage) {
+  const dir = join(root, '.tgcloud');
+  await mkdir(dir, { recursive: true });
+  for (const name of STATIC_METADATA) {
+    const scratch = join(dir, '.' + name + '-' + randomUUID());
+    try { await cp(join(stage, '.tgcloud', name), scratch); }
+    catch (err) { if (err.code === 'ENOENT') continue; throw err; }
+    await rename(scratch, join(dir, name));
+  }
+}
+
+// Publish a hosted bundle only after both the API URL and its auth boundary
+// are reachable from the tunnel. App response bodies and error details stay local.
+export async function waitForTill({ url, miniAppUrl, exited, isStopping, fetchImpl = fetch, waitMs = 60000, retryMs = 750 }) {
+  const deadline = Date.now() + waitMs;
+  async function probe() {
+    while (!isStopping() && Date.now() < deadline) {
+      let publicResult, staffResult;
+      try {
+        const headers = miniAppUrl ? { origin: miniAppUrl } : {};
+        const options = { headers, signal: AbortSignal.timeout(5000), redirect: 'error' };
+        publicResult = await fetchImpl(new URL('/api/public/storefront',url), options);
+        if (publicResult.ok && (await publicResult.json()).chain?.provider === 'devtool') {
+          staffResult = await fetchImpl(new URL('/api/me',url), options);
+          if (staffResult.status === 200) throw new Error('Open staff API');
+          if (staffResult.status === 401 && (!miniAppUrl ||
+              staffResult.headers.get('access-control-allow-origin') === miniAppUrl)) return;
+        }
+      } catch (err) {
+        if (err.message === 'Open staff API') throw new Error('Staff authentication did not hold through the tunnel; hosted screens not updated.');
+      } finally {
+        await publicResult?.body?.cancel().catch(() => {});
+        await staffResult?.body?.cancel().catch(() => {});
+      }
+      if (!isStopping()) await new Promise(resolve => setTimeout(resolve, retryMs));
+    }
+    if (!isStopping()) throw new Error('Till did not become reachable and protected through the tunnel; hosted screens not updated.');
+  }
+  await Promise.race([probe(), exited.then(() => { if (!isStopping()) throw new Error('Till stopped before it was ready.'); })]);
 }
 
 // Capture exit/error even between reading the URL and spawning the till.
