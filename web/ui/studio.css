@@ -244,7 +244,7 @@ html:has(.pay.won) body { background: radial-gradient(80% 40% at 50% 0%, rgba(24
 #view .page-head .italic { color: #f4b728; }
 #view .page-head > * { min-width: 0; max-width: 100%; }
 #view .page-head .chips { justify-content: flex-start; }
-.kpi b { overflow-wrap: normal; word-break: normal; }
+.kpi b { line-height: 1.15; }
 .empty-ico { background: var(--surface-2); }
 .bar i { background: linear-gradient(180deg, #f4b728, rgba(244, 183, 40, .2)); }
 .tops i { background: var(--cta); }
@@ -294,6 +294,7 @@ a.kv { color: inherit; text-decoration: none; align-items: center; }
 @media (max-width: 860px) {
   :root { --hdr: 66px; }
   .kpi b { font-size: 17px; }
+  #zlive .kpi { padding: clamp(12px, 3.6vw, 18px); }
   #view { --v-top: 20px; }
   #view[data-tab="menu"], #view[data-tab="bill"] { padding-top: 0; }
   #view[data-tab="bill"] { padding-bottom: calc(var(--safe-bottom) + var(--dock-h) + 16px); }

@@ -114,3 +114,83 @@ test('POS: invoices are isolated, fail closed, settle on confirmation only; stab
   assert.equal(keys.length,2); assert.match(keys[0],/^[a-zA-Z0-9_-]{16,128}$/); assert.equal(keys[0],keys[1]);
   assert.deepEqual(errors,[]);
 });
+
+test('POS: Zcash tiles and administration fit compact Telegram windows', { skip:canRun ? false : 'install Playwright + Chromium to run synthetic UI paths' }, async t => {
+  const browser = await chromium.launch({ headless:true, executablePath: chromium.executablePath() });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ reducedMotion:'reduce', serviceWorkers:'block' });
+  await context.addInitScript(() => {
+    window.Telegram = { WebApp: {
+      initData: 'in-memory-fixture', platform: 'tdesktop', ready() {}, expand() {},
+      isVersionAtLeast: () => true, contentSafeAreaInset: {top:40,bottom:18},
+      BackButton: {onClick() {},show() {},hide() {}},
+    } };
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(9000);
+  const fixtures = [
+    {id:1, name:'Эспрессо', category:'кофе', price_fiat:900, active:1},
+    {id:2, name:'Американо', category:'кофе', price_fiat:1100, active:1},
+    {id:3, name:'СверхдлинноеназваниеБезПробелов', category:'Фирменные напитки', price_fiat:1299.49, active:0},
+    ...Array.from({length:7}, (_, i) => ({id:i+4, name:'Капучино с карамелью', category:'Фирменные напитки', price_fiat:1600, active:1})),
+  ];
+  const svg = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E';
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url()), path = decodeURIComponent(url.pathname);
+    if (url.hostname !== 'pos.invalid') return route.abort();
+    const responses = {
+      '/api/me':{role:'owner',user:{id:42},cafe:{name:'Fixture',network:'test',fiat:'kzt'}},
+      '/api/menu':fixtures,
+      '/api/zcash/status':{provider:'devtool',paymentReady:true,lastSyncAt:iso(Date.now()),tip:4242424,minConf:3,viewingKey:true,lightwalletd:'testnet.example-endpoint.com:443'},
+      '/api/rate':{rate:100,fresh:true,mode:'live'},
+      '/api/payments':[],
+      '/api/team':[],
+      '/api/guests':{mode:'open',guests:[]},
+      '/api/display':{order_qr:svg,order_url:'https://pos.invalid/customer',display_url:'https://pos.invalid/display'},
+    };
+    if (path.startsWith('/api/')) return route.fulfill({ status: path in responses ? 200 : 404, json:responses[path] ?? {} });
+    const file=resolve(web,'.'+path);
+    if (!file.startsWith(resolve(web)+sep) || !existsSync(file)) return route.abort();
+    return route.fulfill({body:readFileSync(file),contentType:mime[extname(file)]||'application/octet-stream'}).catch(()=>{});
+  });
+  await page.goto('https://pos.invalid/app.html#/zcash');
+  for (const width of [320,375,430,470,768]) {
+    await page.setViewportSize({width,height:620});
+    await page.evaluate(()=>{location.hash='/zcash'});
+    await page.locator('#zlive .kpi.ok b').waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+    assert.equal(await page.locator('#zlive .kpi.ok b').textContent(), 'Сверка в норме');
+    const overflow = await page.locator('#zlive .kpi').evaluateAll(tiles => tiles.flatMap(tile => {
+      const card = tile.getBoundingClientRect();
+      return [...tile.children].flatMap(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()].filter(r => r.left < card.left - 1 || r.right > card.right + 1 || r.bottom > card.bottom + 1).map(() => node.textContent);
+      });
+    }));
+    assert.deepEqual(overflow, [], `Zcash text within tiles at ${width}px`);
+
+    await page.evaluate(()=>{location.hash='/manage'});
+    await page.locator('.mgr-item').first().waitFor();
+    const overlaps = await page.locator('.mgr li').evaluateAll(rows => rows.flatMap(row => {
+      const item = row.querySelector('.mgr-item'), price = row.querySelector('.price').getBoundingClientRect(), toggle = row.querySelector('.switch').getBoundingClientRect();
+      const box = row.getBoundingClientRect(), collisions = [];
+      const range = document.createRange();
+      range.selectNodeContents(item);
+      const hit = (a,b) => a.right > b.left + 1 && a.left < b.right - 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+      for (const r of range.getClientRects()) {
+        if (hit(r, price) || hit(r, toggle) || r.right > box.right + 1 || r.left < box.left - 1) collisions.push(item.textContent);
+      }
+      if (hit(price,toggle) || toggle.right > box.right + 1) collisions.push('price/toggle');
+      return collisions;
+    }));
+    assert.deepEqual(overlaps, [], `admin title/category/price/toggle isolated at ${width}px`);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true,`no page overflow at ${width}px`);
+    await page.locator('[data-rotate]').evaluate(el=>{
+      el.focus();
+      el.scrollIntoView({block:'end'});
+    });
+    assert.equal(await page.locator('[data-rotate]').evaluate(el=>
+      document.activeElement === el && el.getBoundingClientRect().bottom < document.querySelector('#dock').getBoundingClientRect().top),true,`last admin action before dock at ${width}px`);
+  }
+});

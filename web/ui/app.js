@@ -148,7 +148,7 @@ function chainHealth() {
   if (c.lastError) return { cls: 'bad', text: 'Нет синхронизации' };
   if (c.paymentReady === false) return { cls: 'warn', text: 'Кошелёк догоняет сеть' };
   const fresh = c.lastSyncAt && Date.now() - Date.parse(c.lastSyncAt) < 120_000;
-  return fresh ? { cls: 'ok', text: 'Синхронизировано' }
+  return fresh ? { cls: 'ok', text: 'Сверка в норме' }
     : { cls: 'warn', text: 'Синхронизация…' };
 }
 function renderChain() {
@@ -894,7 +894,7 @@ async function renderManage() {
   view(`<header class="page-head"><h1 class="display">Управление</h1></header>
     <section class="panel"><h3 class="panel-t">${svg('cup', 18)} Меню и стоп-лист</h3>
       <ul class="mgr">${menu.map((m) => `<li class="${m.active ? '' : 'off'}"><span class="studio">${photo(m, 'ph')}</span>
-        <b>${esc(m.name)}<small>${esc(m.category)}</small></b>
+        <b class="mgr-item"><span>${esc(m.name)}</span><small>${esc(m.category)}</small></b>
         <label class="price"><input type="number" inputmode="decimal" min="0.01" step="0.01" value="${m.price_fiat}" data-price="${m.id}" aria-label="Цена ${esc(m.name)}" /><span>${SYM[state.fiat] || ''}</span></label>
         <label class="switch" title="В продаже"><input type="checkbox" data-active="${m.id}" ${m.active ? 'checked' : ''} /><i></i><span class="sr">В продаже</span></label></li>`).join('')}</ul></section>
     <div class="two">
