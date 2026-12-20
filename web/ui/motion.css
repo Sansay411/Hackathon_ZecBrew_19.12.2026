@@ -84,3 +84,9 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- screen edges inside Telegram ---------- */
+/* In fullscreen Telegram's buttons float over the page: back them with the color of what is below. */
+.tg-immersive.tg-scrolled body::before { content: ""; position: fixed; z-index: 29; top: 0; left: 0; right: 0; height: calc(var(--zb-inset-top, 0px) + 18px); pointer-events: none;
+  background-color: var(--zb-edge-top, #0b0a08);
+  -webkit-mask: linear-gradient(#000 calc(100% - 18px), transparent); mask: linear-gradient(#000 calc(100% - 18px), transparent); }

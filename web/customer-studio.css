@@ -9,7 +9,7 @@
   color-scheme: dark; background: var(--zb-canvas);
 }
 .guest, .guest.mode-display { color-scheme: dark; color: var(--zb-ink);
-  background: radial-gradient(110% 55% at 50% 112%, rgba(244, 183, 40, .2), transparent 70%) fixed, var(--zb-canvas); }
+  background: var(--zb-canvas); }
 .guest-head, .mode-display .guest-head { border-bottom: 0; }
 .guest-page { overflow-x: clip; }
 .guest .language, .guest .circle, .guest.mode-display .circle, .portal .circle {
@@ -92,3 +92,11 @@ html:has(.guest[data-step="ready"], .guest[data-step="payment-success"]) .guest 
 .invoice .qr-panel .qr img.code { image-rendering: auto; }
 .qr-panel .qr .qr-mid { position: absolute; inset: 0; margin: auto; width: 14%; aspect-ratio: 1; height: max-content; display: grid; border-radius: 50%; background: #fff; padding: 2px; }
 .qr-panel .qr .qr-mid img { width: 100%; height: auto; border-radius: 50%; }
+
+/* The same inner blocks as the till: the lit stage and the dark panel, inset in a dark frame. */
+@media (max-width: 740px) {
+  .guest .menu .feature { margin-inline: -8px; border-radius: 40px; }
+  .guest .menu .selection { margin-inline: -8px; padding: 14px 10px 0; border-radius: 40px; overflow: hidden; background: linear-gradient(180deg, #171613, #121110);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .11), inset 0 0 0 1px rgba(255, 255, 255, .055); }
+  .guest .menu .selection h1, .guest .menu .selection > .eyebrow { padding-inline: 8px; }
+}

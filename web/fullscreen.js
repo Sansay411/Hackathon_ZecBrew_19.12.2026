@@ -20,8 +20,8 @@ export function configureFullscreen(tg, root = document.documentElement) {
       const controls = inset(tg.contentSafeAreaInset?.[side]);
       // In an expanded client, a hardware-only inset can already be outside the WebView.
       const total = full || controls ? area + controls : 0;
-      // On phones, reserve breathing room until the native fullscreen inset event arrives.
-      const px = full && mobile && side === 'top' && !controls ? Math.max(total, 64) : total;
+      // Telegram's own buttons sit below the notch. Until it reports their height, keep room for both.
+      const px = full && mobile && side === 'top' && !controls ? Math.max(area + 48, 100) : total;
       const key = '--zb-inset-' + side;
       if (root.style.getPropertyValue(key) !== px + 'px') root.style.setProperty(key, px + 'px');
     }

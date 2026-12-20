@@ -69,7 +69,7 @@ test('expanded iOS reserves late-arriving controls and fullscreen gets a cold-st
   assert.equal(f.values.get('--zb-inset-top'), '0px');
   f.tg.isFullscreen = true;
   f.dispatch('fullscreenChanged');
-  assert.equal(f.values.get('--zb-inset-top'), '64px');
+  assert.equal(f.values.get('--zb-inset-top'), '100px');
   f.tg.isFullscreen = false;
   f.tg.safeAreaInset = { top: 47 };
   f.tg.contentSafeAreaInset = { top: 52 };

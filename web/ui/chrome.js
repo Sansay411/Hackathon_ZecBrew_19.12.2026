@@ -2,20 +2,18 @@
 // Each rule is [selector, color]; the first element under the point that matches one wins.
 const LIT = ['#f2f1ee', '#d8d6d0']; // the light product stage, shaded from its top to its foot
 const DARK = '#0b0a08'; // the page
-const GLOW = '#1f190b'; // the amber glow at the foot of a panel
 
 const RULES = {
   till: {
-    top: [['body.scrolled:not(:has(#view .stage)) #top', DARK], ['.stage', LIT], ['.sheet-card', '#100f0c'],
+    top: [['body.scrolled:not(:has(#view .stage)) #top', DARK], ['.stage', LIT], ['.sheet-card', DARK],
       ['html:has(.pay.won) body', '#30260d'], ['body', DARK]],
-    bottom: [['.pd-panel', GLOW], ['.sheet-card', '#100f0c'], ['.pay-panel', '#0f0e0b'], ['.stage', LIT],
-      ['html:has(.pay.won) body', DARK], ['body', GLOW]],
+    // Every screen keeps a dark foot, so Telegram's bar reads as part of it.
+    bottom: [['.sheet-card', DARK], ['body', DARK]],
   },
   guest: {
     top: [['.feature', LIT], ['.invoice .qr-panel', LIT],
       ['.guest[data-step="ready"], .guest[data-step="payment-success"]', '#735815'], ['body', DARK]],
-    bottom: [['.guest-dock', DARK],
-      ['.guest[data-step="ready"], .guest[data-step="payment-success"]', DARK], ['body', GLOW]],
+    bottom: [['body', DARK]],
   },
 };
 
@@ -56,8 +54,15 @@ export function matchTelegramChrome(tg, screen) {
   };
   const paint = () => {
     const x = Math.round(window.innerWidth / 2);
+    const root = document.documentElement;
+    // In fullscreen Telegram's buttons float over the page, so read the color just below them.
+    const inset = root.classList.contains('tg-immersive') ? parseFloat(root.style.getPropertyValue('--zb-inset-top')) || 0 : 0;
+    // Until then the frame above the first block is what is at the top edge.
+    const head = colorAt(x, window.scrollY > 4 ? inset + 6 : 6, top);
+    root.style.setProperty('--zb-edge-top', head); // the backing under those buttons, motion.css
+    root.classList.toggle('tg-scrolled', window.scrollY > 4); // needed only once content is under them
     const foot = colorAt(x, window.innerHeight - 3, bottom);
-    set('setHeaderColor', '6.9', colorAt(x, 6, top));
+    set('setHeaderColor', '6.9', head);
     set('setBottomBarColor', '7.10', foot);
     set('setBackgroundColor', '6.1', foot);
   };
@@ -73,6 +78,7 @@ export function matchTelegramChrome(tg, screen) {
   });
   addEventListener('scroll', schedule, { passive: true });
   addEventListener('resize', schedule);
+  for (const event of ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged']) tg.onEvent?.(event, schedule);
   document.addEventListener('transitionend', schedule, true);
   document.addEventListener('animationend', schedule, true);
   schedule();

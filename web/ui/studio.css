@@ -16,8 +16,16 @@
   --hdr: 72px;
 }
 
-html { color-scheme: dark; background: var(--bg); }
-body { background: radial-gradient(110% 55% at 50% 112%, rgba(244, 183, 40, .2), transparent 70%) fixed, var(--bg); }
+/* A plain dark canvas with no rubber-banding: iOS paints whatever shows past the page white, and
+   misdraws fixed backgrounds. */
+:root { color-scheme: dark; }
+html { background: var(--bg); overscroll-behavior-y: none; }
+body { background: var(--bg); overscroll-behavior-y: none; }
+/* The list fades out under the tab bar. */
+@media (max-width: 860px) {
+  body:has(#dock:not([hidden])):not(:has(#view .pay:not(.won)))::after { content: ""; position: fixed; z-index: 38; left: 0; right: 0; bottom: 0; height: calc(var(--safe-bottom) + var(--dock-h) + 36px); pointer-events: none;
+    background: linear-gradient(transparent, var(--bg) 70%); }
+}
 .studio { background: none; }
 .studio::before { content: none; }
 #view { --v-top: 28px; padding-top: var(--v-top); overflow-x: clip; } /* rows slide in from the side */
@@ -143,7 +151,7 @@ body.scrolled #top { background: rgba(11, 10, 8, .82); -webkit-backdrop-filter: 
 .pd .stage { flex: 1; min-height: 0; padding: 14px 16px 16px; border-radius: var(--r-xl); }
 .pd-top { align-self: stretch; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .pd-ph { flex: 1; min-height: 0; width: 100%; object-fit: contain; filter: drop-shadow(0 30px 24px rgba(30, 24, 8, .24)); }
-.pd-panel { display: grid; gap: 14px; padding: 16px 18px calc(16px + var(--safe-bottom)); background: radial-gradient(90% 60% at 50% 110%, rgba(244, 183, 40, .22), transparent 70%); }
+.pd-panel { display: grid; gap: 14px; padding: 16px 18px; }
 
 /* ---------- flow header, ticket and row pill ---------- */
 .flow-head { width: 100%; display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; }
@@ -186,7 +194,7 @@ body.scrolled #top { background: rgba(11, 10, 8, .82); -webkit-backdrop-filter: 
 .pay .amount small { margin-left: 8px; font-size: .32em; letter-spacing: 0; color: var(--muted); }
 .pay .fiat { margin: 0; font-size: 18px; font-weight: 600; }
 .pay-head { width: min(100%, 390px); }
-.pay .qr-card { position: relative; width: clamp(190px, 100dvh - 525px, 320px); max-width: calc(100vw - 80px); padding: 12px; border-radius: 24px; background: #fff; box-shadow: 0 26px 46px -28px rgba(40, 32, 8, .55); animation: none; }
+.pay .qr-card { position: relative; width: clamp(170px, 100dvh - 600px, 320px); max-width: calc(100vw - 80px); padding: 12px; border-radius: 24px; background: #fff; box-shadow: 0 26px 46px -28px rgba(40, 32, 8, .55); animation: none; }
 /* four viewfinder corners */
 .pay .qr-card::before { content: ""; position: absolute; inset: -11px; border: 2px solid #b98a12; border-radius: 34px; pointer-events: none;
   -webkit-mask: linear-gradient(#000 0 0) 0 0, linear-gradient(#000 0 0) 100% 0, linear-gradient(#000 0 0) 0 100%, linear-gradient(#000 0 0) 100% 100%; -webkit-mask-size: 38px 38px; -webkit-mask-repeat: no-repeat;
@@ -252,21 +260,37 @@ html:has(.pay.won) body { background: radial-gradient(80% 40% at 50% 0%, rgba(24
   #view { --v-top: 20px; }
   #view[data-tab="menu"], #view[data-tab="bill"] { padding-top: 0; }
   #view[data-tab="bill"] { padding-bottom: calc(var(--safe-bottom) + var(--dock-h) + 16px); }
-  .pos-side > .stage, .bill .pay-visual.stage { margin: calc(-1 * (var(--hdr) + var(--safe-top))) calc(-1 * var(--pad)) 0; padding-top: calc(var(--hdr) + var(--safe-top)); }
-  .pos-side > .stage { height: clamp(310px, 46dvh, 430px); padding-bottom: 36px; }
-  .pos-main { margin: -26px calc(-1 * var(--pad)) 0; padding: 16px var(--pad) 0; border-radius: var(--r-xl) var(--r-xl) 0 0; background: #0f0e0b; }
+  /* As in the reference: the lit stage and the dark panel are separate rounded blocks in a dark frame. */
+  :root { --hdr: 74px; --edge: 8px; --hard-top: var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)); }
+  body:has(#view .stage) #top { padding: calc(var(--safe-top) + 18px) calc(var(--pad) + 6px) 12px; min-height: var(--hdr); }
+  .pos-side > .stage, .bill .pay-visual.stage { margin: calc(var(--hard-top) + var(--edge) - var(--hdr) - var(--safe-top)) calc(var(--edge) - var(--pad)) 0;
+    padding-top: calc(var(--hdr) + var(--safe-top) - var(--hard-top) - var(--edge)); border-radius: 40px; }
+  .pos-side > .stage { height: clamp(310px, 46dvh, 430px); padding-bottom: 18px; }
+  .pos-main, .bill .pay-panel, .pd-panel { border-radius: 40px; background: linear-gradient(180deg, #171613, #121110);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .11), inset 0 0 0 1px rgba(255, 255, 255, .055); }
+  .pos-main { margin: var(--edge) calc(var(--edge) - var(--pad)) 0; padding: 14px 10px var(--edge); }
   /* The header scrolls away with the light stage, so the top edge is whatever is below it. */
   body:has(#view .stage) #top { position: relative; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   body:has(#view .stage) .brand { color: #15130e; }
   body:has(#view .stage) .brand i { color: #8a6200; }
-  .bill .pay-panel { margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); }
+  .bill .pay-panel { margin: var(--edge) calc(var(--edge) - var(--pad)) 0; padding: 14px 18px 12px; }
+  /* Telegram's buttons take the top of a fullscreen phone; the code gives up that height. */
+  .tg-immersive .pay:not(.won) .qr-card { width: clamp(156px, 100dvh - 610px - var(--safe-top), 320px); }
+  .tg-immersive #view[data-tab="bill"] .pay:not(.won) .pay-visual.stage { gap: 10px; padding-top: calc(var(--safe-top) - var(--hard-top) + 4px); padding-bottom: 12px; }
+  .tg-immersive .pay:not(.won) .pay-head .dots { display: none; }
+  .tg-immersive .pay:not(.won) :is(.pay-panel, .pay-foot) { gap: 6px; }
+  .pay .ticket { --panel: #151411; }
 }
 @media (max-width: 860px) {
   body:has(#view .pay:not(.won)) #dock { display: none; }
   body:has(#view .pay:not(.won)) #top { position: absolute; left: 0; right: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   body:has(#view .pay:not(.won)) .brand { visibility: hidden; }
-  #view[data-tab="bill"] .pay:not(.won) .pay-visual.stage { margin-top: 0; padding-top: calc(var(--safe-top) + 18px); padding-bottom: 32px; }
-  #view[data-tab="bill"]:has(.pay:not(.won)) { padding-bottom: calc(var(--safe-bottom) + 14px); }
+  #view[data-tab="bill"] .pay:not(.won) .pay-visual.stage { margin-top: calc(var(--hard-top) + var(--edge)); padding-top: calc(var(--safe-top) - var(--hard-top) + 14px); padding-bottom: 18px; }
+  #view[data-tab="bill"]:has(.pay:not(.won)) { padding-bottom: calc(var(--safe-bottom) + var(--edge)); }
+  /* The product sheet is framed the same way. */
+  .sheet-card { background: var(--bg); border-radius: 48px 48px 0 0; }
+  .pd { padding: var(--edge) var(--edge) calc(var(--safe-bottom) + var(--edge)); gap: var(--edge); }
+  .pd .stage { border-radius: 40px; }
 }
 /* The whole invoice stays on one phone screen. */
 @media (max-width: 860px) {
@@ -283,7 +307,7 @@ html:has(.pay.won) body { background: radial-gradient(80% 40% at 50% 0%, rgba(24
 @media (min-width: 861px) {
   .pay:not(.won) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; min-height: calc(100dvh - 180px); }
   .pay-visual.stage { border-radius: var(--r-xl); }
-  .pay:not(.won) .pay-panel { margin: 0; align-content: center; padding: 28px; border-radius: var(--r-xl); border: 1px solid var(--line); background: radial-gradient(90% 55% at 50% 110%, rgba(244, 183, 40, .2), transparent 70%), #100f0c; }
+  .pay:not(.won) .pay-panel { margin: 0; align-content: center; padding: 28px; border-radius: var(--r-xl); border: 1px solid var(--line); background: #121110; }
   .pay .qr-card, .wait-mark { width: clamp(260px, 100dvh - 420px, 380px); }
   .sheet-card { max-width: 480px; margin-inline: auto; }
   .pos-side > .stage { height: 360px; padding: 18px 16px; border-radius: var(--r-xl); }
@@ -303,4 +327,9 @@ html:has(.pay.won) body { background: radial-gradient(80% 40% at 50% 0%, rgba(24
   .menu-head .dots { display: none; }
   .menu-head .search { width: 300px; }
   .pos-main .chips { justify-content: flex-start; }
+}
+/* The invoice has no tab bar; keep its very foot dark too, so it meets Telegram's bar without a seam. */
+@media (max-width: 860px) {
+  body:has(#view .pay:not(.won))::after { content: ""; position: fixed; z-index: 38; left: 0; right: 0; bottom: 0; height: calc(var(--safe-bottom) + 12px); pointer-events: none;
+    background: linear-gradient(transparent, var(--bg)); }
 }
