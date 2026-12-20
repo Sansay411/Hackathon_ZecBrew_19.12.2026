@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>ZecBrew · Кофейня, которая принимает shielded ZEC</title>
   <meta name="description" content="ZecBrew — касса кофейни в Telegram. Гость платит Zcash по QR, касса видит оплату ключом просмотра, выручка не публикуется в блокчейне." />
-  <meta name="theme-color" content="#0a0807" />
+  <meta name="theme-color" content="#0f0c07" />
   <link rel="icon" href="/assets/favicon.png" />
   <link rel="apple-touch-icon" href="/assets/icon-192.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
@@ -13,6 +13,7 @@
   <link rel="preload" href="/assets/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/ui/tokens.css" />
   <link rel="stylesheet" href="/ui/site.css" />
+  <link rel="stylesheet" href="/ui/site-winter.css" />
 </head>
 <body>
   <header class="nav" id="nav">
@@ -20,14 +21,13 @@
     <nav aria-label="Разделы">
       <a href="#menu">Меню</a><a href="#how">Как платить</a><a href="#privacy">Приватность</a><a href="#business">Для кофейни</a>
     </nav>
-    <span class="live" id="live"><i></i><b>Testnet</b><span>подключаемся…</span></span>
     <a class="cta sm" href="/app">Открыть кассу</a>
   </header>
 
   <main id="top">
     <section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow reveal">Zcash · Kazakhstan · Build Weekend</p>
+        <p class="eyebrow reveal">Кофейня на Zcash</p>
         <h1 class="reveal">Кофе, который<br /><i class="italic">не выдаёт</i> вашу выручку</h1>
         <p class="lead reveal">Бариста выставляет счёт в Telegram, гость платит shielded ZEC по QR, касса сама видит оплату ключом просмотра. Ни терминала, ни публичной истории платежей.</p>
         <div class="hero-cta reveal">
@@ -44,16 +44,9 @@
         <div class="stage studio">
           <span class="beam"></span>
           <svg class="steam" viewBox="0 0 120 160"><path d="M40 150c-14-26 16-38 2-66-10-20 8-34 0-54"/><path d="M64 150c-14-26 16-38 2-66-10-20 8-34 0-54"/><path d="M88 150c-14-26 16-38 2-66-10-20 8-34 0-54"/></svg>
-          <img class="cup" src="/assets/3d/cappuccino.webp" alt="" width="512" height="512" fetchpriority="high" />
+          <img class="cup" src="/assets/studio/cappuccino.webp" alt="" width="512" height="512" fetchpriority="high" />
           <span class="plinth"></span>
           <img class="coin" src="/assets/3d/zec_coin.webp" alt="" width="200" height="200" />
-        </div>
-        <div class="float-card">
-          <small>Как выглядит счёт</small>
-          <b>ZB-7Q2K4M</b>
-          <span class="fc-amt">0,014 <em>TAZ</em></span>
-          <span class="fc-steps"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span>
-          <span class="fc-note">ждём 1 подтверждение</span>
         </div>
       </div>
     </section>
@@ -98,12 +91,12 @@
     </section>
 
     <section class="final studio reveal">
-      <h2>Попробуйте на <i class="italic">testnet</i></h2>
-      <p>Нужен кошелёк с TAZ из крана fauzec.com. Настоящий перевод, настоящий блок, без настоящих денег.</p>
-      <div class="hero-cta"><a class="cta" href="/app">Открыть кассу</a><a class="ghost-cta" href="https://github.com/Sansay411/zecbrew" rel="noopener">Исходный код</a></div>
+      <h2>Кофе за <i class="italic">Zcash</i></h2>
+      <p>Выберите напиток, покажите QR и получите оплату без публичной истории выручки.</p>
+      <div class="hero-cta"><a class="cta" href="/app">Открыть кассу</a><a class="ghost-cta" href="https://github.com/Sansay411/Hackathon_ZecBrew_19.12.2026" rel="noopener">Исходный код</a></div>
     </section>
   </main>
-  <footer class="foot"><span>© ZecBrew · MIT</span><span>Testnet-сборка для Zcash Build Weekend. Не отправляйте mainnet ZEC.</span></footer>
+  <footer class="foot"><span>© ZecBrew · MIT</span></footer>
   <script type="module" src="/ui/site.js"></script>
 </body>
 </html>

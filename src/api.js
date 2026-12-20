@@ -1,5 +1,6 @@
 import express from 'express';
 import QRCode from 'qrcode';
+import { qrArt } from './qr-art.js';
 import { authMiddleware, devStaff, requireRole } from './auth.js';
 import { HttpError } from './errors.js';
 import { formatZec } from './zcash/zip321.js';
@@ -94,9 +95,9 @@ const startOfDay = () => {
 
 export async function withQr(order) {
   if (!order) return order;
-  if (!order.payment_uri) return { ...order, qr: null };
+  if (!order.payment_uri) return { ...order, qr: null, qr_art: null };
   const qr = await QRCode.toDataURL(order.payment_uri, { margin: 1, width: 560, errorCorrectionLevel: 'Q' });
-  return { ...order, qr };
+  return { ...order, qr, qr_art: qrArt(order.payment_uri) };
 }
 
 export function createApi({ cafe, config, watcher, rates }) {

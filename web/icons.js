@@ -21,13 +21,13 @@ export function iconName(item) {
 
 export function ui3d(name, cls = 'i3d', stage = '') {
   return `<span class="${cls}" data-model="${name}"${stage ? ` data-stage="${stage}"` : ''} aria-hidden="true">
-    <img src="/assets/3d/${name}.webp" alt="" decoding="async" />
+    <img src="/assets/studio/${name}.webp" alt="" />
   </span>`;
 }
 
 export function iconHtml(item, _esc, cls = 'i3d') {
   const name = iconName(item);
-  if (cls === 'mini' && name) return `<img class="mini" src="/assets/3d/${name}.webp" alt="" decoding="async" />`;
+  if (cls === 'mini' && name) return `<img class="mini" src="/assets/studio/${name}.webp" alt="" />`;
   return name ? ui3d(name, cls) : `<span class="${cls} custom" aria-hidden="true">${svg('cup')}</span>`;
 }
 

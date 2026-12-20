@@ -250,9 +250,7 @@ body.locked { overflow: hidden; }
 .qr-logo img { width: 100%; height: 100%; border-radius: 8px; }
 .qr-meta { display: flex; justify-content: space-between; align-items: center; padding: 12px 4px 0; font-size: 13px; font-weight: 600; color: #6b4d33; }
 .qr-meta span:first-child { display: inline-flex; gap: 6px; align-items: center; }
-.paid-mark, .wait-mark { position: relative; width: 260px; height: 260px; display: grid; place-items: center; }
-.paid-mark img { width: 64%; animation: coinIn 1s var(--ease) both; filter: drop-shadow(0 20px 40px rgba(244, 183, 40, .4)); }
-.paid-mark i { position: absolute; right: 20%; bottom: 20%; width: 64px; height: 64px; display: grid; place-items: center; border-radius: 50%; background: var(--ok); color: #fff; box-shadow: 0 0 0 6px var(--bg-2), 0 10px 30px rgba(99, 217, 160, .5); animation: pop .6s .5s var(--ease) both; }
+.wait-mark { position: relative; width: 260px; height: 260px; display: grid; place-items: center; }
 .ring { position: absolute; inset: 10%; border-radius: 50%; border: 1px solid rgba(99, 217, 160, .45); animation: ring 2.4s var(--ease) infinite; }
 .ring.r2 { animation-delay: 1.2s; }
 @keyframes coinIn { from { opacity: 0; transform: scale(.4) rotateY(180deg); } }
@@ -435,4 +433,12 @@ body.locked { overflow: hidden; }
   .bill { grid-template-columns: minmax(0, 1fr) 400px; align-items: start; }
   .sheet-card { left: 50%; right: auto; bottom: 50%; width: min(560px, 92vw); border-radius: 30px; border-bottom: 1px solid var(--line-2); transform: translate(-50%, 60%) scale(.96); opacity: 0; transition: transform .45s var(--ease), opacity .3s; }
   #sheet.open .sheet-card { transform: translate(-50%, 50%); opacity: 1; }
+}
+
+/* Owner sees six tabs: keep the header on one screen on laptop widths. */
+@media (min-width: 861px) and (max-width: 1300px) {
+  #top { gap: 10px; }
+  body:has(#nav .tab:nth-child(6)) .brand span { display: none; }
+  .tab { padding: 10px 11px; gap: 6px; font-size: 14px; }
+  .chain-pill span { display: none; }
 }

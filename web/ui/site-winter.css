@@ -1,0 +1,76 @@
+/* Public site in the same winter + Zcash look as the till. Loaded after site.css. */
+:root {
+  --bg: #fbf7ec; --bg-2: #fff; --text: #161204; --muted: #6b6250; --dim: #8d8472;
+  --line: rgba(90, 70, 20, .1); --line-2: rgba(90, 70, 20, .18); --surface: #fbf6e8; --surface-2: #f8efd4;
+  --amber: #f4b728; --amber-2: #8a6200; --zec-text: #8a6200;
+  --sky: linear-gradient(180deg, #0f0c07 0%, #1c1609 58%, #4a370b 100%);
+  --cta: linear-gradient(180deg, #ffd05a 0%, #f4b728 100%);
+}
+body { background: var(--bg); }
+body::before {
+  content: ""; position: absolute; z-index: -2; left: 0; right: 0; top: 0; height: max(100svh, 760px);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 60' preserveAspectRatio='none'%3E%3Cpath fill='%23f4b728' d='M0 30C200 2 420 8 640 26s480 22 800-10v44H0Z'/%3E%3Cpath fill='%23fbf7ec' d='M0 42C220 14 430 24 660 38s470 16 780-12v34H0Z'/%3E%3C/svg%3E") bottom / 100% 70px no-repeat,
+    var(--sky);
+}
+
+.nav { color: #fff; }
+.nav.scrolled { background: rgba(18, 14, 6, .9); border-color: rgba(244, 183, 40, .25); }
+.brand i { color: #f4b728; }
+.brand img { border-radius: 50%; background: #fff; padding: 3px; width: 44px; height: 44px; }
+.nav nav a { color: #f3ead0; }
+.nav nav a:hover { color: #161204; background: var(--cta); }
+.live { color: #f3ead0; background: rgba(244, 183, 40, .08); border-color: rgba(244, 183, 40, .3); }
+.live b { color: #fff; }
+.live.ok i { background: #62f0ad; box-shadow: 0 0 10px #62f0ad; }
+
+.cta, .cta:hover { color: #17120a; background: var(--cta); border-radius: 999px; box-shadow: 0 18px 30px -14px rgba(196, 139, 10, .8); }
+.cta.sm { border-radius: 999px; }
+.cta:hover { filter: brightness(1.06); }
+.ghost-cta { border-radius: 999px; background: #fff; border-color: transparent; }
+
+.hero { color: #fff; }
+.hero .eyebrow { color: #f4dfa6; }
+.hero h1 { font-family: var(--sans); font-weight: 800; letter-spacing: -.045em; font-size: clamp(40px, 5.6vw, 82px); }
+.hero .italic { color: #f4b728; }
+.hero .lead { color: #efe3c0; }
+.hero-facts dd { color: #cbbd95; }
+.hero .ghost-cta { color: #161204; }
+.stage { background: radial-gradient(ellipse at 50% 38%, #fff 0%, #fbf5e4 58%, #f3e3b4 100%); border-color: #fff; box-shadow: 0 50px 90px -36px rgba(0, 0, 0, .8); }
+.stage.studio::before { display: none; }
+.cup { mix-blend-mode: multiply; }
+.float-card { background: #fff; color: var(--text); border-color: #fff; }
+
+.block h2, .final h2 { font-family: var(--sans); font-weight: 800; letter-spacing: -.045em; }
+.tabs button { background: #fff; color: var(--text); border-color: transparent; box-shadow: 0 8px 18px -12px rgba(60, 44, 8, .5); }
+.tabs button.on { background: #161204; color: #ffd05a; }
+.dish, .how li, .roles article, .compare .col { border-color: #fff; box-shadow: 0 22px 44px -26px rgba(60, 44, 8, .42); }
+.dish { background: linear-gradient(180deg, #fff, #f9f0d8); }
+.dish-stage.studio { background: #fff; }
+.dish-ph { mix-blend-mode: multiply; }
+.dish:hover { border-color: #f4b728; }
+.tech span { background: #fff; }
+
+.final { background: var(--sky); color: #fff; border: 0; position: relative; overflow: hidden; }
+.final.studio::before { display: none; }
+.final p { color: #efe3c0; }
+.final .italic { color: #f4b728; }
+.final .ghost-cta { color: #161204; }
+
+@media (max-width: 900px) {
+  body::before { height: 1180px; }
+}
+
+/* One-line header on laptops; hero copy is visible from the first frame. */
+.nav nav a { white-space: nowrap; padding: 8px 10px; }
+@media (min-width: 901px) and (max-width: 1300px) { .nav { gap: 12px; } .live span { display: none; } .nav .brand i { display: none; } }
+@media (max-width: 420px) { .nav { padding-inline: 14px; } .live { display: none; } .nav .cta.sm { margin-left: auto; } }
+.hero .reveal { opacity: 1; }
+
+.cup { mix-blend-mode: normal; }
+@keyframes cupIn { from { transform: translate(-50%, -40%) scale(.9); } }
+.hero-facts { margin-top: 32px; gap: 28px; }
+@media (min-width: 901px) {
+  .hero { padding-top: 96px; padding-bottom: 110px; min-height: max(100svh, 760px); }
+  .hero h1 { font-size: clamp(40px, 5vw, 80px); }
+}

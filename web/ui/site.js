@@ -17,7 +17,7 @@ let cat = 'all';
 
 function img(m, cls) {
   const n = iconName(m);
-  return n ? `<img class="${cls}" src="/assets/3d/${n}.webp" alt="" loading="lazy" decoding="async" />` : '';
+  return n ? `<img class="${cls}" src="/assets/studio/${n}.webp" alt="" decoding="async" />` : '';
 }
 function drawMenu() {
   const unit = data.cafe.network === 'main' ? 'ZEC' : 'TAZ';
@@ -36,6 +36,7 @@ function drawLive() {
   const c = data.chain;
   const net = data.cafe.network === 'main' ? 'Mainnet' : 'Testnet';
   const el = $('#live');
+  if (!el) return;
   const ok = c?.synced && c.tip && c.provider !== 'none';
   el.className = 'live ' + (ok ? 'ok' : c ? 'warn' : '');
   el.innerHTML = `<i></i><b>${net}</b><span>${ok ? 'блок ' + c.tip.toLocaleString('ru-RU') : c?.provider === 'none' ? 'нет проверки сети' : 'синхронизация'}</span>`;

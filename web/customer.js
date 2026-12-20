@@ -1,7 +1,7 @@
 // Guest and countertop views use public endpoints only. Never bootstrap a staff session.
 import { iconHtml, iconName, ui3d, svg, initTelegram } from '/icons.js';
 import { configureFullscreen } from '/fullscreen.js';
-import { snow, mountAmbientSnow, snowflakeIcon } from '/winter.js';
+import { countUp, bump, fly, assembleQR, chime, printReceipt } from '/ui/motion.js';
 
 const $ = (selector, el = document) => el.querySelector(selector);
 const app = $('#app');
@@ -48,7 +48,6 @@ const remainingTime = () => Math.max(0, Math.ceil((Date.parse(order?.expires_at)
 const clock = () => `${Math.floor(remainingTime() / 60)}:${pad(remainingTime() % 60)}`;
 
 document.body.classList.add(selfOrder ? 'mode-order' : 'mode-display');
-mountAmbientSnow(selfOrder ? 'light' : 'dark', selfOrder ? 14 : 26);
 function toast(msg) {
   $('#toast').textContent = msg;
   $('#toast').classList.add('show');
@@ -86,7 +85,7 @@ initTelegram().then(webApp => {
   tg.BackButton?.onClick?.(() => { if (step === 'cart' && !busy) renderMenu(); });
   syncTelegram();
   for (const setter of ['setHeaderColor', 'setBackgroundColor', 'setBottomBarColor']) {
-    try { tg[setter]?.(selfOrder ? '#f7f3ec' : '#0f221a'); } catch { /* version-specific */ }
+    try { tg[setter]?.('#0b0a08'); } catch { /* version-specific */ }
   }
 }).catch(() => {});
 
@@ -132,7 +131,7 @@ function screen(name, html, dock = '') {
   step = document.body.dataset.step = name;
   document.documentElement.lang = tr('ru', 'en');
   document.title = `${cafe?.name || 'ZecBrew'} · ${selfOrder ? tr('Заказ', 'Order') : tr('Витрина', 'Display')}`;
-  app.innerHTML = `<div class="guest-page ${name}">${html}${dock ? `<div class="guest-dock">${dock}</div>` : ''}</div>`;
+  app.innerHTML = `<div class="guest-page ${name}${current ? '' : ' enter'}">${html}${dock ? `<div class="guest-dock">${dock}</div>` : ''}</div>`;
   if (listY && $('#rail')) $('#rail').scrollTop = listY;
   if (active) {
     const data = JSON.stringify(active.dataset);
@@ -159,12 +158,10 @@ function renderError(status) {
 }
 
 function header(back = false) {
-  const mode = unit() === 'TAZ' ? 'Zcash · TAZ' : 'Zcash · ZEC';
   return `<header class="guest-head">
     ${back ? `<button class="circle" data-back aria-label="${tr('Назад к меню','Back to menu')}">${svg('back')}</button>`
       : '<img src="/assets/brand-mark.svg" alt="" width="36" height="36">'}
     <strong>${esc(cafe.name)}</strong>
-    <span class="network">${mode}</span>
     <button class="language" data-lang aria-label="${tr('Switch to English', 'Переключить на русский')}">${tr('EN','RU')}</button>
   </header>`;
 }
@@ -193,9 +190,7 @@ function feature(direction) {
   const list = items(), m = list[index];
   const pause = !selfOrder && list.length > 1 ? `<button data-pause aria-label="${paused ? tr('Запустить показ', 'Play carousel') : tr('Приостановить показ','Pause carousel')}">
     <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" fill="currentColor"><path d="${paused ? 'M6 3v18l15-9z' : 'M5 4h5v16H5zm9 0h5v16h-5z'}"/></svg></button>` : '';
-  const snowLayer = !selfOrder ? snow(22, 'dark') : '';
   return `<section class="feature">
-    ${snowLayer}
     <div class="eyebrow"><span>${label(m.category)}</span>${pause}<span class="folio">${pad(index + 1)} <i></i> ${pad(list.length)}</span></div>
     ${product(m, selfOrder ? 'menu' : 'showcase', direction, list.length)}
     <div class="description" aria-live="${selfOrder ? 'polite' : 'off'}">
@@ -208,9 +203,8 @@ function feature(direction) {
 function showcase(direction = 1) {
   screen('showcase', header() + (!menu.length ? emptyMenu() : `<div class="show-layout">
     <section class="introduction">
-      <div class="eyebrow">${esc(cafe.name)}</div>
-      <h1>${tr('Кофе за', 'Coffee for')} ${unit()}</h1>
-      <p>${tr('Скажите баристе, что приготовить. Здесь появится QR-код вашего заказа.', 'Order with your barista. Your payment QR will appear here.')}</p>
+      <h1>${tr('Кофе за Zcash', 'Coffee for Zcash')}</h1>
+      <p>${tr('Здесь появится QR вашего заказа.', 'Your payment QR will appear here.')}</p>
     </section>
     ${feature(direction)}
   </div>`));
@@ -304,7 +298,17 @@ function changeQuantity(m, delta) {
   if (n > 0) cart.set(m.id, n); else cart.delete(m.id);
   if (!cart.size) tip = 0;
   vibrate();
-  if (step === 'cart' && cart.size) renderCart(); else renderMenu();
+  const was = total() - delta * m.price_fiat;
+  const photo = delta > 0 && step === 'menu' ? $('#rail .tile.on img') : null;
+  if (step === 'cart' && cart.size) {
+    renderCart();
+    countUp($('.grand-total div'), was + gratuity(), 450);
+  } else {
+    renderMenu();
+    const bag = $('.action.bag');
+    if (photo && bag) fly($('#rail .tile.on img'), bag);
+    else bump(bag);
+  }
   $('#toast').textContent = `${labelText(m.name)} · ${n}`;
 }
 
@@ -367,9 +371,8 @@ function qrPanel(o, enabled) {
     </div>`;
   }
   return `<div class="qr-panel">
-    <div class="qr"><img class="code" src="${esc(o.qr)}" alt="${tr('QR-код оплаты ZIP-321','ZIP-321 payment QR code')}"></div>
-    <p>${unit() === 'TAZ' ? tr('Сканируйте кошельком Zcash (TAZ).', 'Scan with a Zcash TAZ wallet.')
-      : tr('Сканируйте кошельком Zcash.', 'Scan with a Zcash wallet.')}</p>
+    <div class="qr"><img class="code" src="${esc(o.qr_art || o.qr)}" alt="${tr('QR-код оплаты ZIP-321','ZIP-321 payment QR code')}"><span class="qr-mid" aria-hidden="true"><img src="/assets/logo.png" alt=""></span></div>
+    <p>${tr('Сканируйте кошельком Zcash.', 'Scan with a Zcash wallet.')}</p>
     ${selfOrder && o.memo ? `<button data-copy="${esc(o.memo)}">${svg('copy', 16)} ${tr('Скопировать memo', 'Copy memo')}</button>` : ''}
   </div>`;
 }
@@ -378,6 +381,7 @@ function renderInvoice() {
   const o = order;
   const partial = o.phase === 'underpaid';
   const enabled = live() && !paymentStale && !confirming() && remainingTime() > 0 && hasQr(o);
+  const shownQr = $('.qr .code')?.getAttribute('src');
   const title = partial ? tr('Осталось доплатить','Balance due')
     : enabled ? tr('К оплате', 'Amount due') : tr('Сумма счёта','Invoice amount');
   let dock = '';
@@ -403,6 +407,11 @@ function renderInvoice() {
     ${qrPanel(o, enabled)}
     ${receipt(o)}
   </div>`, dock);
+  const qr = $('.qr .code');
+  if (qr && qr.getAttribute('src') !== shownQr) {
+    assembleQR(qr);
+    countUp($('.invoice-main h1'), 0, 900);
+  }
 }
 
 function renderPaid(fresh) {
@@ -414,14 +423,19 @@ function renderPaid(fresh) {
     : tr('Покажите код баристе.', 'Show the code to your barista.');
   screen(selfOrder ? 'ready' : 'payment-success', `${header()}
     <div class="settled">
-      <section class="feature">${snow(16, 'dark')}${product(hero, fresh ? 'brew' : 'ready')}</section>
+      <section class="feature">${product(hero, fresh ? 'brew' : 'ready')}</section>
       <section class="thanks" role="status">
-        <div class="eyebrow">${svg('check',20)} ${tr('Оплачено', 'Paid')}</div>
+        <div class="check-mark"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30"/><path d="M20.5 33.5l8 8 15.5-17"/></svg></div>
+        <div class="eyebrow">${tr('Оплачено', 'Paid')}</div>
         <h1 aria-label="${tr('Код заказа','Order code')} ${esc(o.code)}">${esc(o.code)}</h1>
         <p>${prompt}</p>
-        ${selfOrder ? receipt(o, true) : ''}
+        ${selfOrder ? `<div class="printer"><i class="slot" aria-hidden="true"></i><div class="feed">${receipt(o, true)}</div></div>` : ''}
       </section>
     </div>`, selfOrder ? `<button class="action" data-new>${tr('Заказать ещё','Order again')} ${svg('arrow',20)}</button>` : '');
+  if (fresh) {
+    chime();
+    printReceipt($('.thanks'), 420);
+  }
 }
 
 function remember(o) {

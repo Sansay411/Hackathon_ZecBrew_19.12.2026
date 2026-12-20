@@ -1,0 +1,94 @@
+/* Studio skin for the counter display and phone self-order: lit product stage, black panels, gold actions.
+   Loaded after customer.css and motion.css. */
+:root {
+  --zb-canvas: #0b0a08; --zb-surface: #171613; --zb-podium: rgba(255, 255, 255, .08); --zb-ink: #f6f4ee; --zb-muted: #a9a59a;
+  --zb-line: rgba(255, 255, 255, .1); --zb-pine: #0b0a08; --zb-obsidian: #100f0c;
+  --zb-amber: #f4b728; --zb-amber-2: #ffd05a; --zb-amber-deep: #ffd05a; --zb-cream: #f6f4ee; --ok: #62e3a2;
+  --cta: linear-gradient(180deg, #ffd96b 0%, #f4b728 52%, #dc9f10 100%);
+  --lit: radial-gradient(75% 55% at 50% 46%, #fff 0%, rgba(255, 255, 255, 0) 100%), linear-gradient(180deg, #efeeea 0%, #d8d6d0 100%);
+  color-scheme: dark; background: var(--zb-canvas);
+}
+.guest, .guest.mode-display { color-scheme: dark; color: var(--zb-ink);
+  background: radial-gradient(110% 55% at 50% 112%, rgba(244, 183, 40, .2), transparent 70%) fixed, var(--zb-canvas); }
+.guest-head, .mode-display .guest-head { border-bottom: 0; }
+.guest-page { overflow-x: clip; }
+.guest .language, .guest .circle, .guest.mode-display .circle, .portal .circle {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .04)), rgba(34, 32, 28, .55); color: #fff;
+  border: 1px solid rgba(255, 255, 255, .16); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 12px 28px -16px rgba(0, 0, 0, .6); }
+
+/* ---------- buttons ---------- */
+.guest .action, .mode-display .action, .guest-dock .action[data-add]:not(:only-child) {
+  min-height: 58px; color: #191203; font-weight: 700; background: var(--cta); border: 1px solid rgba(255, 236, 170, .55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 -3px 8px rgba(122, 80, 0, .32), 0 16px 30px -16px rgba(244, 183, 40, .85); }
+.guest .bag, .mode-display .bag { color: var(--zb-ink); background: #211f1a; border: 1px solid rgba(255, 255, 255, .16); box-shadow: none; }
+.guest .bag span, .review h1 sup { background: var(--zb-amber); color: #191203; }
+.guest-dock .quantity { flex: 1; min-height: 58px; background: var(--zb-amber); border: 0; color: #191203; }
+.guest-dock .quantity button { color: #191203; }
+.guest .quantity button:hover { background: rgba(255, 255, 255, .18); }
+.guest-dock, .mode-display .guest-dock { background: linear-gradient(180deg, transparent, rgba(11, 10, 8, .92) 34%); }
+
+/* ---------- menu ---------- */
+#rail { position: relative; }
+.guest .tips [aria-pressed=true] { background: #f6f4ee; border-color: #f6f4ee; color: #15130e; }
+.guest .tips [aria-pressed=true] small { color: #8a6200; }
+.guest .categories button { background: transparent; color: var(--zb-muted); border-color: var(--zb-line); box-shadow: none; }
+.guest .categories [aria-pressed=true] { background: #f6f4ee; border-color: #f6f4ee; color: #15130e; }
+.guest .tile { background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .015)); border-color: var(--zb-line); border-radius: 26px; box-shadow: none; }
+.guest .tile.on { border-color: rgba(244, 183, 40, .8); background: linear-gradient(90deg, rgba(244, 183, 40, .26), rgba(244, 183, 40, .05)); box-shadow: none; }
+.tile .i3d, .item-line .i3d { background: var(--zb-podium); border-radius: 18px; }
+.guest .selection h1 { color: var(--zb-ink); font-family: var(--font); font-weight: 600; letter-spacing: -.02em; }
+.item-line, .receipt > div:last-of-type { border-color: var(--zb-line); }
+
+/* ---------- the lit stage ---------- */
+.feature, .feature:has([data-recipe="matcha"]) { background: var(--lit); color: #15130e; border: 0; box-shadow: none; border-radius: 34px; }
+.guest .feature .eyebrow, .mode-display .feature .eyebrow, .feature .folio { color: #6c685f; }
+.guest .feature [data-pause] { color: #6c685f; }
+.guest .description h2 { color: #15130e; font-family: var(--font); font-weight: 700; letter-spacing: -.025em; }
+.description b { color: #15130e; }
+.guest .description small, .guest.mode-display .description small { color: #8a6200; }
+.sculpture > img { filter: drop-shadow(0 24px 20px rgba(30, 24, 8, .24)); animation: stage-in .7s cubic-bezier(.3, 1.3, .45, 1) both; }
+@keyframes stage-in { from { transform: translateY(30px) scale(.8) rotate(-5deg); } }
+.portal .sculpture { inset: 0 4% 8%; }
+.introduction h1 { font-family: var(--font); font-weight: 700; letter-spacing: -.04em; }
+
+/* ---------- invoice: QR on the light, figures on the dark ---------- */
+.invoice-main { background: transparent; text-align: center; padding: 6px 12px 0; }
+.invoice-meta { justify-content: center; gap: 14px; border: 0; }
+.invoice-main h1 { color: #ffd05a; font-weight: 700; }
+.invoice-main em { color: var(--zb-muted); }
+.invoice .qr-panel { order: -1; background: var(--lit); border: 0; color: #15130e; border-radius: 34px; padding: 26px 20px 18px; }
+.guest .invoice .qr-panel p, .guest.mode-display .invoice .qr-panel p { color: #55514a; }
+.guest .qr-panel button { color: #fff; background: rgba(34, 32, 28, .75); }
+.receipt, .message, .grand-total, .review section { background: var(--zb-surface); border-color: var(--zb-line); box-shadow: none; }
+.receipt h2 { font-family: var(--font); font-weight: 600; }
+
+/* ---------- paid: the achievement screen ---------- */
+html:has(.guest[data-step="ready"], .guest[data-step="payment-success"]) .guest {
+  background: radial-gradient(90% 55% at 50% -4%, rgba(244, 183, 40, .5), transparent 70%) fixed, var(--zb-canvas); }
+.guest .settled, .guest.mode-display .settled { display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 10px 0 20px; }
+.settled .feature { display: none; }
+.thanks { display: grid; justify-items: center; gap: 12px; width: min(100%, 460px); text-align: center; }
+.thanks .check-mark { width: clamp(84px, 14vh, 150px); height: auto; aspect-ratio: 1; order: -2; }
+.thanks .eyebrow, .mode-display .thanks .eyebrow { padding: 9px 18px; border-radius: 999px; background: var(--zb-podium); color: var(--zb-ink); order: -1; text-transform: none; font-size: 13.5px; letter-spacing: 0; }
+.thanks .printer { max-width: 420px; text-align: left; }
+.thanks .receipt { width: 100%; text-align: left; }
+
+.guest #toast, #connection { background: #f6f4ee; color: #15130e; border: 0; }
+
+@media (max-width: 740px) {
+  .guest .description h2 { font-size: 24px; }
+  .description b { font-size: 19px; }
+  .portal .sculpture { inset: 0 4% 20%; }
+  .sculpture > img { padding-block: 0; }
+  .mode-display .invoice .qr-panel { order: -1; }
+}
+
+/* guest QR: clean card, viewfinder corners */
+.invoice .qr-panel .qr { position: relative; }
+.invoice .qr-panel .qr::before { content: ""; position: absolute; inset: -11px; border: 2px solid #b98a12; border-radius: 30px; pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) 0 0, linear-gradient(#000 0 0) 100% 0, linear-gradient(#000 0 0) 0 100%, linear-gradient(#000 0 0) 100% 100%; -webkit-mask-size: 38px 38px; -webkit-mask-repeat: no-repeat;
+  mask: linear-gradient(#000 0 0) 0 0, linear-gradient(#000 0 0) 100% 0, linear-gradient(#000 0 0) 0 100%, linear-gradient(#000 0 0) 100% 100%; mask-size: 38px 38px; mask-repeat: no-repeat; }
+.invoice .qr-panel .qr img.code { image-rendering: auto; }
+.qr-panel .qr .qr-mid { position: absolute; inset: 0; margin: auto; width: 14%; aspect-ratio: 1; height: max-content; display: grid; border-radius: 50%; background: #fff; padding: 2px; }
+.qr-panel .qr .qr-mid img { width: 100%; height: auto; border-radius: 50%; }

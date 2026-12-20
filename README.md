@@ -4,9 +4,9 @@
 
 ## Team
 
-**Артём (Sansay)** defined the café workflow, product requirements and visual direction, and reviewed the interface through successive iterations. The project is in pre-event development.
+**Артём (Sansay)** defined the café workflow, product requirements and visual direction, and reviewed the interface through successive iterations.
 
-**AI disclosure.** Claude and OpenAI coding assistants (including Codex) generated substantial parts of the server, Mini App, Zcash adapters, tests, visual assets and documentation. They also helped debug and revise the implementation. The 3D product renders in `web/assets/3d` come from the Blender studio pipeline (`scripts/render-zecbrew-studio.py`, models in `web/3d/models`); the logo prompts are in `web/assets/icon-prompts.json`. <!-- TODO(автор): уточните, каким инструментом перерисованы рендеры web/assets/3d 19.12. --> During the event (19 Dec) the menu photos, site hero, ZEC coin and animations in `web/assets/gen` were generated with OpenAI Codex CLI 0.171.0 (`image_gen`, image model `gpt-image-2`); every prompt is listed in `web/assets/gen/MANIFEST.md`. After the owner's review the UI went back to the light theme with the 3D renders, so this dark photo set is kept in the repo but not wired in. The GIFs were assembled with Pillow (`web/assets/gen/make_gifs.py`). During the event, Claude (Anthropic) wrote the new till/Mini App (`web/app.html`, `web/ui/`), the public site (`web/index.html`) and the removal of payment simulation. The software has not had an independent security audit.
+**AI disclosure.** Claude and OpenAI coding assistants (including Codex) generated substantial parts of the server, Mini App, Zcash adapters, tests, visual assets and documentation. They also helped debug and revise the implementation. The 3D product renders in `web/assets/3d` come from the Blender studio pipeline (`scripts/render-zecbrew-studio.py`, models in `web/3d/models`); the logo prompts are in `web/assets/icon-prompts.json`. <!-- TODO(автор): уточните, каким инструментом перерисованы рендеры web/assets/3d 19.12. --> During the event (19 Dec) the menu photos, site hero, ZEC coin and animations in `web/assets/gen` were generated with OpenAI Codex CLI 0.171.0 (`image_gen`, image model `gpt-image-2`); every prompt is listed in `web/assets/gen/MANIFEST.md`. After the owner's review the UI went back to the light theme with the 3D renders, so this dark photo set is kept in the repo but not wired in. The GIFs were assembled with Pillow (`web/assets/gen/make_gifs.py`). On 20 Dec the product photos in `web/assets/studio` were generated with OpenAI Codex CLI image generation, and Claude rebuilt the look of the till and guest screens around them (`web/ui/`, `web/customer-studio.css`); they replace the 3D renders there. During the event, Claude (Anthropic) wrote the new till/Mini App (`web/app.html`, `web/ui/`), the public site (`web/index.html`) and the removal of payment simulation. The software has not had an independent security audit.
 
 **Fonts and third-party assets.** Onest, Unbounded, JetBrains Mono and Golos Text are bundled locally under the SIL Open Font License 1.1 (see [web/assets/FONTS.md](web/assets/FONTS.md)). npm dependencies are listed in [package.json](package.json): express, grammy, qrcode, three (all MIT). `zcash-devtool` (MIT/Apache-2.0) is an external binary, not vendored.
 
@@ -15,7 +15,8 @@
 Made during the event (19 Dec, from 11:00 Astana):
 - `2f870ec`: snapshot of local work done on the morning of 19 Dec (files modified 10:30–12:43 Astana): readiness gate that hides the QR until the view-only wallet has scanned to the tip, light guest-screen redesign, new fonts and re-rendered 3D assets, docs. `72ce6b6` only normalizes line endings.
 - Removal of every payment simulation: no `/simulate` routes, no mock provider in the running server, no Telegram Serverless demo.
-- New dark till / Mini App with tabs Меню, Счёт, Заказы, Zcash, Выручка, Управление, a live chain-status indicator and a public site.
+- New dark till / Mini App with tabs Меню, Счёт, Заказы, Zcash, Выручка, Управление and a public site.
+- 20 Dec: studio layout for the till and guest screens (product photos, order and invoice as a receipt that prints out of a slot, a new payment confirmation), the invoice QR drawn in the café's own style from the same ZIP-321 URI (`src/qr-art.js`), an owner/barista Telegram launcher (`scripts/telegram-demo.ps1`) and documentation updates.
 
 ## Description
 
@@ -58,7 +59,7 @@ For testnet only, follow [the testnet setup](docs/TESTNET.md) for the external C
 
 1. Run `npm run testnet:network` for a network-only check. Copy [env.testnet.example](env.testnet.example) to `env.testnet` only if absent.
 2. Set `DEVTOOL_BIN` and the dedicated testnet `ZCASH_UFVK` privately. The launcher reads the starting address from the wallet if `ZCASH_ADDRESS` is empty. This is not the invoice address.
-3. Keep `PAYMENT_PROVIDER=devtool`, `ZCASH_NETWORK=test`, at least one confirmation, zero tolerance and isolated storage for each café viewing key. The template uses `PORT=3001`, `DB_PATH=./data/testnet.db` and `DEVTOOL_WALLET_DIR=./data/viewonly-wallet` (all inside the git-ignored `data/`). Leave `BOT_TOKEN` empty for the local role switcher (`DEV_AUTH=1`, loopback only). Run these commands in order, stopping on any failure:
+3. Keep `PAYMENT_PROVIDER=devtool`, `ZCASH_NETWORK=test`, at least one confirmation, zero tolerance and isolated storage for each café viewing key. The template uses `PORT=3001`, `DB_PATH=./data/testnet.db` and `DEVTOOL_WALLET_DIR=./data/viewonly-wallet` (all inside the git-ignored `data/`). Leave `BOT_TOKEN` empty for local sign-in (`DEV_AUTH=1`, loopback only) and pick a role with `/app?as=barista`, `?as=owner` or `?as=accountant`. Run these commands in order, stopping on any failure:
 
 ```sh
 npm run testnet:init
@@ -66,7 +67,7 @@ npm run testnet:check
 npm run testnet
 ```
 
-Open [localhost:3001/app](http://localhost:3001/app). The header pill turns green with the current block height once the wallet has scanned to the tip; until then the **Счёт** tab shows «Касса сверяется с сетью» instead of a QR. Then create a fresh bill. At the example rate of 100,000 ₸ per TAZ, one 900 ₸ espresso requests **0.009 TAZ**. On the buyer's device, check the test network, recipient, amount and memo before personally approving a TAZ transfer. Wait for sync and the configured confirmations. If a transaction was sent but the till has not updated, **do not pay twice**; check the wallet and synchronization first.
+Open [localhost:3001/app](http://localhost:3001/app). While the wallet is behind the chain tip the header shows a notice and the till refuses new bills («Касса сверяется с сетью»); the block height is on the **Zcash** tab (owner). Then create a fresh bill. At the example rate of 100,000 ₸ per TAZ, one 900 ₸ espresso requests **0.009 TAZ**. On the buyer's device, check the test network, recipient, amount and memo before personally approving a TAZ transfer. Wait for sync and the configured confirmations. If a transaction was sent but the till has not updated, **do not pay twice**; check the wallet and synchronization first.
 
 After settlement, open a second clean terminal in the project directory and run `npm run testnet:check -- --tx <TXID>` with the payer's full 64-hex transaction ID (replace the brackets too).
 
@@ -89,7 +90,6 @@ Payment states (partial payment, mempool, confirmations, late and over-payment) 
 
 - No completed end-to-end TAZ payment is documented yet. This is a testnet prototype, not a mainnet checkout.
 - Without a synced view-only wallet and `zcash-devtool` the till cannot issue bills: there is intentionally no offline or simulated mode for judges.
-- The guest screen (`/customer`) still uses the light pre-redesign style.
 - A delayed sync, stale rate or unavailable wallet may delay settlement or block a new bill. A wallet snapshot is not independent proof of finality.
 - The café service is single-shop and needs persistent local storage. Refunds require manual review; the till cannot sign transactions.
 - The legacy RPC path is separate from the per-invoice devtool flow. A local role selector is for trusted loopback testing only, not staff authentication in production.

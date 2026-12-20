@@ -48,7 +48,7 @@ const safeEq = (a, b) => {
 
 const PUBLIC_FIELDS = [
   'code', 'status', 'phase', 'total_fiat', 'tip_fiat', 'fiat', 'rate', 'amount_zec', 'seen_zec', 'remaining_zec',
-  'remaining_fiat', 'created_at', 'expires_at', 'paid_at', 'min_conf', 'payment_ready', 'payment_uri', 'qr', 'source', 'memo',
+  'remaining_fiat', 'created_at', 'expires_at', 'paid_at', 'min_conf', 'payment_ready', 'payment_uri', 'qr', 'qr_art', 'source', 'memo',
 ];
 
 export function publicOrder(o) {

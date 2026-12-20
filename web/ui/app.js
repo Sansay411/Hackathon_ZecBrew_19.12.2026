@@ -5,15 +5,16 @@ import { svg, iconName, initTelegram } from '/icons.js';
 import { configureFullscreen } from '/fullscreen.js';
 import { readCartDraft, writeCartDraft } from '/draft.js';
 import { renderReconciliation } from '/reconciliation.js';
+import { transition, countUp, bump, fly, glide, assembleQR, chime, printReceipt } from '/ui/motion.js';
 
 const tg = await initTelegram();
 const inTg = Boolean(tg?.initData);
 if (tg) {
   tg.ready();
   tg.expand();
-  if (tg.isVersionAtLeast?.('6.1')) tg.setBackgroundColor?.('#0a0807');
-  if (tg.isVersionAtLeast?.('6.9')) tg.setHeaderColor?.('#0a0807');
-  if (tg.isVersionAtLeast?.('7.10')) tg.setBottomBarColor?.('#0a0807');
+  if (tg.isVersionAtLeast?.('6.1')) tg.setBackgroundColor?.('#0f0c07');
+  if (tg.isVersionAtLeast?.('6.9')) tg.setHeaderColor?.('#0f0c07');
+  if (tg.isVersionAtLeast?.('7.10')) tg.setBottomBarColor?.('#0f0c07');
   if (tg.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes?.();
   tg.MainButton?.hide();
   if (inTg) configureFullscreen(tg);
@@ -48,7 +49,7 @@ const zecStr = (zat) => (zat / 1e8).toFixed(8).replace(/\.?0+$/, '').replace('.'
 const photo = (item, cls = 'ph') => {
   const name = iconName(item);
   return name
-    ? `<img class="${cls}" src="/assets/3d/${name}.webp" alt="" decoding="async" loading="lazy" />`
+    ? `<img class="${cls}" src="/assets/studio/${name}.webp" alt="" />`
     : `<span class="${cls} ph-emoji" aria-hidden="true">${esc(item.emoji || '☕')}</span>`;
 };
 
@@ -80,6 +81,12 @@ const DEV_USERS = [
   { id: '1001', label: 'Владелец' },
   { id: '1003', label: 'Бухгалтер' },
 ];
+const asRole = { barista: '1002', owner: '1001', accountant: '1003' }[new URLSearchParams(location.search).get('as')];
+if (asRole) {
+  localStorage.setItem('zb.dev', asRole);
+  sessionStorage.removeItem('zb.bill');
+  history.replaceState(null, '', location.pathname + location.hash);
+}
 async function api(path, { method = 'GET', body, raw = false } = {}) {
   const headers = {};
   if (body) headers['content-type'] = 'application/json';
@@ -95,7 +102,7 @@ async function api(path, { method = 'GET', body, raw = false } = {}) {
 // ---------- state ----------
 const state = {
   me: null, role: null, fiat: 'kzt',
-  menu: [], cart: new Map(), cat: 'all', query: '',
+  menu: [], cart: new Map(), cat: 'all', query: '', feature: null,
   rate: null, chain: null,
   bill: null, billId: Number(sessionStorage.getItem('zb.bill')) || null,
   orders: [], filter: '', period: 1,
@@ -106,7 +113,7 @@ const TABS = {
   menu: { icon: 'cup', label: 'Меню', roles: ['owner', 'barista'] },
   bill: { icon: 'qr', label: 'Счёт', roles: ['owner', 'barista'] },
   orders: { icon: 'receipt', label: 'Заказы', roles: ['owner', 'barista', 'accountant'] },
-  zcash: { icon: 'zec', label: 'Zcash', roles: ['owner', 'barista', 'accountant'] },
+  zcash: { icon: 'zec', label: 'Zcash', roles: ['owner', 'accountant'] },
   revenue: { icon: 'chart', label: 'Выручка', roles: ['owner', 'accountant'] },
   manage: { icon: 'settings', label: 'Управление', short: 'Админ', roles: ['owner'] },
 };
@@ -118,16 +125,18 @@ function navHtml(current, cls) {
   return tabs().map((t) => {
     const badge = t === 'bill' && state.bill?.status === 'pending' ? '<i class="badge" aria-label="открыт счёт"></i>' : '';
     return `<a class="${cls}${t === current ? ' on' : ''}" href="#/${t}"${t === current ? ' aria-current="page"' : ''}>
-      ${svg(TABS[t].icon, 20)}<span>${cls === 'dtab' && TABS[t].short ? TABS[t].short : TABS[t].label}</span>${badge}</a>`;
+      ${t === current ? '<i class="ind"></i>' : ''}${svg(TABS[t].icon, 20)}<span>${cls === 'dtab' && TABS[t].short ? TABS[t].short : TABS[t].label}</span>${badge}</a>`;
   }).join('');
 }
 function renderChrome(current) {
   $('#top').hidden = false;
+  const from = ['#nav', '#dock'].map((s) => $(s + ' .ind')?.getBoundingClientRect());
   $('#nav').innerHTML = navHtml(current, 'tab');
   const dock = $('#dock');
   dock.hidden = false;
   dock.innerHTML = navHtml(current, 'dtab');
   dock.style.setProperty('--n', tabs().length);
+  ['#nav', '#dock'].forEach((s, i) => glide($(s + ' .ind'), from[i]));
   renderChain();
 }
 function chainHealth() {
@@ -137,14 +146,14 @@ function chainHealth() {
   if (c.lastError) return { cls: 'bad', text: 'Нет синхронизации' };
   if (c.paymentReady === false) return { cls: 'warn', text: 'Кошелёк догоняет сеть' };
   const fresh = c.lastSyncAt && Date.now() - Date.parse(c.lastSyncAt) < 120_000;
-  return fresh ? { cls: 'ok', text: c.tip ? `Блок ${c.tip.toLocaleString('ru-RU')}` : 'Синхронизировано' }
+  return fresh ? { cls: 'ok', text: 'Синхронизировано' }
     : { cls: 'warn', text: 'Синхронизация…' };
 }
 function renderChain() {
-  const net = state.me?.cafe.network === 'main' ? 'Mainnet' : 'Testnet';
+  // Silent while everything works; speaks up only when payments cannot be checked.
   const h = chainHealth();
-  $('#chain').innerHTML = `<a href="#/zcash" class="chain-pill ${h.cls}" title="Состояние подключения к Zcash">
-    <i class="pulse"></i><b>${net}</b><span>${esc(h.text)}</span></a>`;
+  $('#chain').innerHTML = h.cls === 'bad' || state.chain?.paymentReady === false
+    ? `<div class="chain-pill ${h.cls}" role="alert"><i class="pulse"></i><span>${esc(h.text)}</span></div>` : '';
 }
 async function loadChain() {
   try { state.chain = await api('/zcash/status'); } catch { state.chain = { lastError: true }; }
@@ -155,23 +164,6 @@ async function loadRate() {
   try { state.rate = await api('/rate'); } catch { state.rate = null; }
 }
 
-function renderDevbar() {
-  if (!state.me?.cafe.dev || inTg) return;
-  const bar = $('#devbar');
-  bar.hidden = false;
-  const cur = localStorage.getItem('zb.dev') || '1002';
-  bar.innerHTML = `<span>${svg('lock', 14)} Локальный вход без Telegram</span>
-    ${DEV_USERS.map((u) => `<button data-dev="${u.id}" class="${u.id === cur ? 'on' : ''}">${u.label}</button>`).join('')}`;
-}
-document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-dev]');
-  if (!b) return;
-  localStorage.setItem('zb.dev', b.dataset.dev);
-  sessionStorage.removeItem('zb.bill');
-  location.hash = '';
-  location.reload();
-});
-
 // ---------- routing ----------
 function route() {
   const [, tab = '', id = ''] = location.hash.split('/');
@@ -179,6 +171,7 @@ function route() {
 }
 function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
 window.addEventListener('hashchange', render);
+window.addEventListener('scroll', () => document.body.classList.toggle('scrolled', window.scrollY > 8), { passive: true });
 
 function stopBillTimers() { clearInterval(timers.bill); clearInterval(timers.tick); timers.bill = timers.tick = null; }
 let lastTab = '';
@@ -223,6 +216,7 @@ const saveCart = () => writeCartDraft(state.me?.user.id, state.cart);
 function setQty(id, delta) {
   const q = Math.max(0, Math.min(99, (state.cart.get(id) || 0) + delta));
   if (q) state.cart.set(id, q); else state.cart.delete(id);
+  if (delta > 0) { bumped = id; state.feature = id; }
   saveCart();
   haptic('soft');
   const item = state.menu.find((m) => m.id === id);
@@ -235,7 +229,7 @@ function filtered() {
 }
 function cardHtml(m, i) {
   const q = state.cart.get(m.id) || 0;
-  return `<article class="card${q ? ' in' : ''}" style="--i:${i}" data-item="${m.id}">
+  return `<article class="card${q ? ' in' : ''}" style="--i:${i};view-transition-name:item-${m.id}" data-item="${m.id}">
     <button class="card-stage studio" data-open="${m.id}" aria-label="${esc(m.name)}: подробнее">${photo(m)}<span class="card-glow"></span></button>
     <div class="card-body">
       <h3>${esc(m.name)}</h3>
@@ -246,22 +240,41 @@ function cardHtml(m, i) {
       : `<button class="add" data-inc="${m.id}" aria-label="Добавить ${esc(m.name)}">${svg('plus', 20)}</button>`}</div>
   </article>`;
 }
+const dots = (at) => `<div class="dots" aria-hidden="true">${[1, 2, 3].map((n) => `<i${n <= at ? ' class="on"' : ''}></i>`).join('')}</div>`;
+// The drink on the lit stage: the last one added, otherwise a cappuccino.
+const featured = () => state.menu.find((m) => m.id === state.feature)
+  || state.menu.find((m) => iconName(m) === 'cappuccino') || state.menu[0];
+function stageHtml(m) {
+  const zec = zecHint(m.price_fiat).replace('≈ ', '');
+  return `<button class="stage-open" data-open="${m.id}" aria-label="${esc(m.name)}: подробнее">${photo(m, 'stage-img')}</button>
+    <div class="stage-pills"><span><small>${esc(m.name)}</small><b class="num">${money(m.price_fiat)}</b></span>${zec ? `<span><small>Zcash</small><b class="num">${zec}</b></span>` : ''}</div>`;
+}
+function drawStage() {
+  const el = $('#stage'), m = featured();
+  if (!el || !m || el.dataset.id === String(m.id)) return;
+  const first = !el.dataset.id;
+  el.dataset.id = m.id;
+  el.innerHTML = stageHtml(m);
+  if (!first) $('.stage-img', el)?.classList.add('swap');
+}
 function renderMenu() {
-  const hour = new Date().getHours();
-  const hello = hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
-  const name = state.me.user.first_name && state.me.user.first_name !== 'Dev' ? `, ${esc(state.me.user.first_name)}` : '';
   view(`<div class="pos">
+    <div class="pos-side">
+      <section class="stage" id="stage" aria-label="Напиток крупным планом"></section>
+      <aside class="pos-cart" id="cart" aria-label="Заказ"></aside>
+    </div>
     <section class="pos-main">
       <header class="menu-head">
-        <div><p class="eyebrow">${hello}${name}</p><h1 class="display">Меню <i class="italic">дня</i></h1></div>
+        ${dots(1)}
+        <h1 class="display">Меню</h1>
         <label class="search">${svg('search', 18)}<input id="q" type="search" placeholder="Найти напиток" value="${esc(state.query)}" autocomplete="off" /></label>
       </header>
       <div class="chips" role="tablist" aria-label="Категории">${CATS.map(([k, l, ic]) =>
         `<button role="tab" class="chip${state.cat === k ? ' on' : ''}" data-cat="${esc(k)}" aria-selected="${state.cat === k}">${svg(ic, 17)}${l}</button>`).join('')}</div>
       <div class="grid" id="grid"></div>
     </section>
-    <aside class="pos-cart" id="cart" aria-label="Заказ"></aside>
   </div>`, 'menu');
+  drawStage();
   drawGrid();
   refreshCart();
 }
@@ -270,32 +283,38 @@ function drawGrid() {
   $('#grid').innerHTML = list.length ? list.map(cardHtml).join('')
     : `<div class="empty small"><p>Ничего не нашли по запросу «${esc(state.query)}»</p></div>`;
 }
+let bumped = 0, shownSum = 0;
 function cartLines() {
   return [...state.cart].map(([id, q]) => {
     const m = state.menu.find((x) => x.id === id);
     if (!m) return '';
-    return `<li class="line"><span class="line-ph studio">${photo(m, 'ph')}</span>
+    return `<li class="line${id === bumped ? ' bumped' : ''}"><span class="line-ph studio">${photo(m, 'ph')}</span>
       <div class="line-body"><b>${esc(m.name)}</b><small class="num">${money(m.price_fiat)} × ${q}</small></div>
       <div class="stepper sm"><button data-dec="${id}" aria-label="Убрать ${esc(m.name)}">${svg('minus', 16)}</button><b class="num">${q}</b><button data-inc="${id}" aria-label="Добавить ${esc(m.name)}">${svg('plus', 16)}</button></div></li>`;
   }).join('');
 }
-function cartPanel() {
+const printer = (inner) => `<div class="printer"><i class="slot" aria-hidden="true"></i><div class="feed"><div class="ticket">${inner}</div></div></div>`;
+
+function cartPanel(inSheet = false) {
   const n = cartCount(), sum = cartSum();
-  if (!n) return `<div class="cart-empty"><div class="coin-float"><img src="/assets/3d/zec_coin.webp" alt="" width="120" height="120" /></div>
-    <h2>Новый заказ</h2><p>Добавьте напитки и десерты: сумма в ${unit()} рассчитается по живому курсу при выставлении счёта.</p></div>`;
+  const back = inSheet ? `<button class="back" data-close aria-label="Назад">${svg('back', 22)}</button>` : '';
+  if (!n) return `<header class="flow-head">${back}<h2>Заказ</h2></header><div class="cart-empty">${svg('cup', 40)}<h2>Добавьте напиток</h2></div>`;
   const rateOk = state.rate?.fresh;
-  return `<header class="cart-head"><h2>Заказ</h2><button class="ghost sm" data-clear>${svg('trash', 16)} Очистить</button></header>
-    <ul class="lines">${cartLines()}</ul>
-    <div class="cart-total">
-      <div><span>Итого</span><b class="num">${money(sum)}</b></div>
-      <div class="muted"><span>К оплате в Zcash</span><span class="num">${rateOk ? zecHint(sum) : 'курс недоступен'}</span></div>
-      <p class="fine">${svg('shield', 14)} Счёт придёт на новый shielded-адрес Orchard. Статус обновит только сеть Zcash.</p>
-    </div>
-    <button class="btn primary block" data-checkout ${rateOk ? '' : 'disabled'}>${svg('qr', 20)} Выставить счёт · ${money(sum)}</button>`;
+  return `${dots(2)}
+    <header class="flow-head">${back}<h2>Заказ</h2><button class="back clear" data-clear aria-label="Очистить заказ">${svg('trash', 20)}</button></header>
+    ${printer(`<div class="tk-body"><ul class="lines">${cartLines()}</ul></div>
+      <div class="tk-total"><span>Итого</span><div class="tk-sum"><b class="num">${money(sum)}</b></div></div>`)}
+    <div class="row-pill"><span>К оплате в Zcash</span><b class="num">${rateOk ? zecHint(sum) : 'курс недоступен'}</b></div>
+    <button class="btn primary block" data-checkout ${rateOk ? '' : 'disabled'}>Выставить счёт · ${money(sum)}</button>`;
 }
 function refreshCart() {
+  drawStage();
   const aside = $('#cart');
-  if (aside) aside.innerHTML = cartPanel();
+  if (aside) {
+    const had = aside.querySelector('.ticket');
+    aside.innerHTML = cartPanel();
+    if (!had) printReceipt(aside);
+  }
   if ($('#grid')) {
     for (const el of $$('.card', $('#grid'))) {
       const m = state.menu.find((x) => x.id === Number(el.dataset.item));
@@ -307,8 +326,13 @@ function refreshCart() {
     }
   }
   const sheetCart = $('#sheet .pos-cart');
-  if (sheetCart) sheetCart.innerHTML = cartPanel();
+  if (sheetCart) sheetCart.innerHTML = cartPanel(true);
   renderCartbar(route().tab || 'menu');
+  const sum = cartSum();
+  if (sum !== shownSum) for (const el of $$('.tk-sum b, .cb-sum')) countUp(el, shownSum, 450);
+  if (bumped) bump($('.cb-count'));
+  shownSum = sum;
+  bumped = 0;
 }
 function renderCartbar(tab) {
   const bar = $('#cartbar');
@@ -321,21 +345,9 @@ function renderCartbar(tab) {
     <span class="cb-count num">${n}</span><span class="cb-text"><b>${n} ${plural(n, 'позиция', 'позиции', 'позиций')}</b><small class="num">${zecHint(cartSum())}</small></span>
     <span class="cb-sum num">${money(cartSum())}</span>${svg('arrow', 18)}</button>`;
 }
-function flyToCart(fromEl) {
-  if (reduced.matches || !fromEl) return;
-  const target = matchMedia('(min-width: 1100px)').matches ? $('#cart') : $('#cartbar .cartbar');
-  if (!target) return;
-  const a = fromEl.getBoundingClientRect(), b = target.getBoundingClientRect();
-  const ghost = fromEl.cloneNode(true);
-  ghost.className = 'fly';
-  Object.assign(ghost.style, { left: a.left + 'px', top: a.top + 'px', width: a.width + 'px', height: a.height + 'px' });
-  document.body.append(ghost);
-  const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + 30 - (a.top + a.height / 2);
-  ghost.animate([
-    { transform: 'translate(0,0) scale(1)', opacity: 1 },
-    { transform: `translate(${dx * .5}px, ${dy * .5 - 80}px) scale(.55)`, opacity: .95, offset: .55 },
-    { transform: `translate(${dx}px, ${dy}px) scale(.18)`, opacity: 0 },
-  ], { duration: 700, easing: 'cubic-bezier(.5,0,.2,1)' }).finished.then(() => ghost.remove());
+function flyToCart(img) {
+  const wide = matchMedia('(min-width: 1100px)').matches;
+  fly(img, wide ? $('#cart') : $('#cartbar .cartbar'));
 }
 
 async function checkout(btn) {
@@ -386,35 +398,49 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet
 function openProduct(id) {
   const m = state.menu.find((x) => x.id === id);
   if (!m) return;
-  let qty = Math.max(1, state.cart.get(id) || 1);
   const already = state.cart.get(id) || 0;
-  const cat = CATS.find(([k]) => k === m.category)?.[1] || m.category;
-  openSheet(`<div class="pd studio">
-    <button class="icon-btn pd-close" data-close aria-label="Закрыть">${svg('close', 20)}</button>
-    <header class="pd-head"><p class="eyebrow">${esc(cat)}</p><h2 class="display">${esc(m.name)}</h2></header>
-    <div class="pd-stage">${photo(m, 'pd-ph')}<span class="pd-shadow"></span></div>
-    <div class="pd-meta"><div><small>Цена</small><b class="num">${money(m.price_fiat)}</b></div><div><small>В Zcash</small><b class="num">${zecHint(m.price_fiat).replace('≈ ', '') || '—'}</b></div><div><small>Сеть</small><b>${state.me.cafe.network === 'main' ? 'Mainnet' : 'Testnet'}</b></div></div>
-    <footer class="pd-bar">
-      <div class="stepper lg"><button data-pq="-1" aria-label="Меньше">${svg('minus', 20)}</button><b class="num" id="pq">${qty}</b><button data-pq="1" aria-label="Больше">${svg('plus', 20)}</button></div>
-      <button class="btn primary grow" data-padd>${svg('plus', 20)} <span id="pt">${already ? 'Обновить' : 'Добавить'} · ${money(m.price_fiat * qty)}</span></button>
-    </footer></div>`, 'product');
+  let qty = already || 1;
+  const zec = zecHint(m.price_fiat).replace('≈ ', '');
+  const action = () => `${already ? 'Обновить' : 'Добавить'} · ${money(m.price_fiat * qty)}`;
+  openSheet(`<div class="pd">
+    <div class="stage">
+      ${photo(m, 'pd-ph')}
+      <div class="stage-pills"><span><small>Цена</small><b class="num">${money(m.price_fiat)}</b></span>${zec ? `<span><small>Zcash</small><b class="num">${zec}</b></span>` : ''}</div>
+    </div>
+    <div class="pd-panel">
+      ${dots(1)}
+      <header class="flow-head"><button class="back" data-close aria-label="Назад">${svg('back', 22)}</button><h2>${esc(m.name)}</h2></header>
+      <div class="row-pill"><span>Количество</span>
+        <div class="stepper"><button data-pq="-1" aria-label="Меньше">${svg('minus', 18)}</button><b class="num" id="pq" aria-live="polite">${qty}</b><button data-pq="1" aria-label="Больше">${svg('plus', 18)}</button></div>
+      </div>
+      <button class="btn primary block" data-padd><span id="pt">${action()}</span></button>
+    </div></div>`, 'product');
   const s = $('#sheet');
   s.onclick = (e) => {
     const d = e.target.closest('[data-pq]');
     if (d) {
       qty = Math.max(1, Math.min(99, qty + Number(d.dataset.pq)));
       $('#pq').textContent = qty;
-      $('#pt').textContent = `${already ? 'Обновить' : 'Добавить'} · ${money(m.price_fiat * qty)}`;
+      $('#pt').textContent = action();
+      bump($('.pd-ph', s));
       haptic('soft');
     }
     if (e.target.closest('[data-padd]')) {
       const img = $('.pd-ph', s);
-      flyToCart(img);
+      const from = img.cloneNode(true), box = img.getBoundingClientRect();
       state.cart.set(id, qty);
+      state.feature = id;
+      bumped = id;
       saveCart();
       haptic('ok');
       closeSheet();
       refreshCart();
+      // The sheet is closing: fly from a stand-in pinned where the big photo was.
+      Object.assign(from.style, { position: 'fixed', left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px' });
+      from.className = 'fly';
+      document.body.append(from);
+      flyToCart(from);
+      from.remove();
       announce(`${m.name} × ${qty} в заказе`);
     }
   };
@@ -422,10 +448,10 @@ function openProduct(id) {
 
 // ---------- bill (payment) ----------
 const PHASE = {
-  awaiting: { cls: 'idle', title: 'Ожидаем перевод', note: 'Покажите QR гостю. Статус изменится, когда транзакция появится в сети.' },
+  awaiting: { cls: 'idle', title: 'Сканируйте и платите', note: '' },
   underpaid: { cls: 'warn', title: 'Получено частично', note: 'Сумма меньше счёта. QR уже обновлён на остаток.' },
-  confirming: { cls: 'info', title: 'Транзакция найдена', note: 'Платёж в мемпуле или ждёт блока. Это ещё не оплата: не отдавайте заказ и не просите платить повторно.' },
-  paid: { cls: 'ok', title: 'Оплачено в сети Zcash', note: 'Нота расшифрована ключом просмотра и набрала нужные подтверждения.' },
+  confirming: { cls: 'info', title: 'Платёж виден, подтверждаем', note: 'Платёж в мемпуле или ждёт блока. Это ещё не оплата: не отдавайте заказ и не просите платить повторно.' },
+  paid: { cls: 'ok', title: 'Оплачено', note: '' },
   paid_late: { cls: 'ok', title: 'Оплачено после срока', note: 'Платёж подтверждён в сети, но пришёл после истечения счёта. Помечен для бухгалтера.' },
   expired: { cls: 'mute', title: 'Срок счёта истёк', note: 'Перевод не поступил. Выставьте новый счёт.' },
   expired_partial: { cls: 'warn', title: 'Истёк с частичной оплатой', note: 'Часть суммы пришла. Бухгалтер видит заказ в разделе «Внимание».' },
@@ -435,20 +461,6 @@ const PHASE = {
 const minConfOf = (o) => (o.payments?.length ? Math.min(...o.payments.map((p) => p.confirmations || 0)) : 0);
 const sig = (o) => [o.status, o.phase, o.seen_zat, o.remaining_zat, ...(o.payments || []).map((p) => `${p.txid}:${p.confirmations}`)].join('|');
 
-function stepsHtml(o) {
-  const seen = (o.payments || []).length > 0;
-  const conf = minConfOf(o), need = o.min_conf || 1;
-  const paid = o.status === 'paid';
-  const steps = [
-    ['Счёт выставлен', time(o.created_at), true],
-    ['Транзакция в сети', seen ? 'найдена' : 'ожидаем', seen],
-    [`Подтверждения`, `${Math.min(conf, need)} из ${need}`, seen && conf >= need],
-    ['Оплачено', paid ? time(o.paid_at) : '—', paid],
-  ];
-  const at = paid ? 4 : seen && conf >= need ? 3 : seen ? 2 : 1;
-  return `<ol class="steps" style="--at:${at}">${steps.map(([t, s, done], i) =>
-    `<li class="${done ? 'done' : i === at ? 'now' : ''}"><i>${done ? svg('check', 14) : i + 1}</i><b>${t}</b><small class="num">${esc(s)}</small></li>`).join('')}</ol>`;
-}
 function notesHtml(o) {
   if (!o.payments?.length) return '';
   return `<section class="panel"><h3 class="panel-t">${svg('node', 18)} Транзакции в сети</h3><ul class="notes">${o.payments.map((p) => {
@@ -473,71 +485,89 @@ function countdown(o) {
 }
 
 function billHtml(o, canAct) {
-  const ph0 = PHASE[o.phase] || PHASE.awaiting;
+  const ph = PHASE[o.phase] || PHASE.awaiting;
   const open = o.status === 'pending';
-  const payable = open && o.phase !== 'confirming' && Date.parse(o.expires_at) > Date.now()
+  const alive = Date.parse(o.expires_at) > Date.now();
+  const payable = open && o.phase !== 'confirming' && alive
     && o.payment_ready !== false && typeof o.payment_uri === 'string' && o.payment_uri.startsWith('zcash:') && Boolean(o.qr);
-  const syncing = open && o.phase !== 'confirming' && !payable && Date.parse(o.expires_at) > Date.now();
-  const ph = syncing ? { ...ph0, cls: 'warn', title: 'Касса сверяется с сетью' } : ph0;
-  const net = state.me.cafe.network === 'main' ? 'Zcash Mainnet' : 'Zcash Testnet';
+  const syncing = open && o.phase !== 'confirming' && !payable && alive;
   const cd = countdown(o);
   const done = o.status === 'paid';
   const left = o.phase === 'underpaid' ? o.remaining_zec : o.amount_zec;
-  const qr = payable ? `<div class="qr-card${o.phase === 'underpaid' ? ' warn' : ''}">
-      <div class="qr-frame"><img src="${o.qr}" alt="QR-код ZIP-321: ${zecLabel(left)} ${unit()} на адрес кассы" width="280" height="280" /><span class="scan"></span><span class="qr-logo"><img src="/assets/logo.png" alt="" /></span></div>
-      <div class="qr-meta"><span>${svg('shield', 14)} ZIP-321 · Orchard</span><span class="num" data-cd>${cd.text}</span></div>
-    </div>` : done
-    ? `<div class="paid-mark"><span class="ring"></span><span class="ring r2"></span><img src="/assets/3d/zec_coin.webp" alt="" width="180" height="180" /><i>${svg('check', 34)}</i></div>`
-    : o.phase === 'confirming'
-      ? `<div class="wait-mark"><svg viewBox="0 0 120 120" class="orbit" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle cx="60" cy="60" r="52" class="arc"/></svg><img src="/assets/3d/zec_coin.webp" alt="" width="120" height="120" /></div>`
-      : syncing
-        ? `<div class="wait-mark sync"><svg viewBox="0 0 120 120" class="orbit" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle cx="60" cy="60" r="52" class="arc"/></svg>${svg('node', 44)}</div>`
-        : `<div class="wait-mark mute">${svg(o.status === 'cancelled' ? 'close' : 'clock', 48)}</div>`;
+  const title = syncing ? 'Готовим QR-код' : ph.title;
+  const note = syncing ? 'Пока не отправляйте платёж.' : ph.note;
+  const sum = `${zecLabel(done ? (o.seen_zec || o.amount_zec) : left)}<small>${unit()}</small>`;
+  const fiat = money(o.phase === 'underpaid' ? o.remaining_fiat : o.total_fiat);
+  const main = !canAct ? ''
+    : open ? `<button class="btn primary block" data-guest="${o.id}">Показать гостю</button>`
+    : `<a class="btn primary block" href="#/menu">Новый заказ</a>`;
+  const links = [
+    payable ? `<a href="${esc(o.payment_uri)}" data-wallet>${svg('wallet', 17)} Кошелёк</a>` : '',
+    payable ? `<button data-copy="${esc(o.address)}" data-label="Адрес скопирован">${svg('copy', 17)} Адрес</button>` : '',
+    canAct && open && o.phase !== 'confirming' ? `<button class="danger" data-cancel="${o.id}">${svg('close', 17)} Отменить</button>` : '',
+  ].join('');
+  const details = (withItems) => `<details class="pay-more"><summary>${withItems ? 'Состав и детали' : 'Детали платежа'}</summary>
+      ${withItems ? itemsHtml(o) : ''}
+      <div class="kv"><span>Memo</span><b class="mono">${esc(o.memo)}</b></div>
+      <div class="kv"><span>Курс</span><b class="num">${money(o.rate)} за 1 ${unit()}</b></div>
+      <div class="kv"><span>Действует до</span><b class="num">${time(o.expires_at)}</b></div>
+      ${notesHtml(o)}
+    </details>`;
+  const wrap = (inner) => `<div class="bill ${ph.cls}" data-phase="${esc(o.phase)}" data-sig="${esc(sig(o))}">${inner}</div>`;
 
-  return `<div class="bill ${ph.cls}" data-sig="${esc(sig(o))}">
-    <section class="bill-main studio">
-      <header class="bill-head">
-        <div><p class="eyebrow">Счёт <span class="mono">${esc(o.code)}</span> · ${time(o.created_at)}</p>
-        <h1 class="status-t"><i class="dot"></i>${ph.title}</h1></div>
-        <span class="pill net">${net}</span>
-      </header>
-      <div class="bill-grid">
-        <div class="bill-visual">${qr}</div>
-        <div class="bill-amount">
-          <p class="eyebrow">${o.phase === 'underpaid' ? 'Осталось оплатить' : done ? 'Получено' : o.phase === 'confirming' ? 'Отправлено гостем · ждёт подтверждения' : 'К оплате'}</p>
-          <div class="amount num">${zecLabel(done ? (o.seen_zec || o.amount_zec) : left)}<small>${unit()}</small></div>
-          <p class="fiat num">${money(o.phase === 'underpaid' ? o.remaining_fiat : o.total_fiat)} <span>· курс ${money(o.rate)} за 1 ${unit()}</span></p>
-          ${o.phase === 'underpaid' ? `<div class="split"><div><small>Счёт</small><b class="num">${zecLabel(o.amount_zec)}</b></div><div><small>Получено</small><b class="num">${zecLabel(o.seen_zec)}</b></div><div><small>Остаток</small><b class="num">${zecLabel(o.remaining_zec)}</b></div></div>` : ''}
-          <p class="ph-note">${syncing ? 'Кошелёк кассы догоняет сеть. QR появится, как только сверка дойдёт до последнего блока. Пока не отправляйте платёж.' : ph.note}</p>
-          ${payable ? `<div class="pay-actions">
-            <a class="btn primary" href="${esc(o.payment_uri)}" data-wallet>${svg('wallet', 19)} Открыть в кошельке</a>
-            <button class="btn" data-copy="${esc(o.address)}" data-label="Адрес скопирован">${svg('copy', 18)} Адрес</button>
-            <button class="btn" data-copy="${esc(left)}" data-label="Сумма скопирована">${svg('copy', 18)} Сумма</button>
-          </div>` : ''}
-          ${payable ? `<div class="timer" style="--f:${cd.frac.toFixed(3)}"><i></i><span>Счёт действует ещё <b class="num" data-cd>${cd.text}</b></span></div>` : ''}
+  if (done) {
+    const tx = o.payments?.[0]?.txid;
+    return wrap(`<section class="pay won">
+      <div class="won-bar"><a class="round" href="#/menu" aria-label="Закрыть">${svg('close', 20)}</a></div>
+      <div class="check-mark"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30"/><path d="M20.5 33.5l8 8 15.5-17"/></svg></div>
+      <header class="pay-head"><h2>${title}</h2><div class="amount num">${sum}</div><p class="fiat num">${fiat}</p></header>
+      <div class="pay-foot">
+        ${printer(`<div class="tk-body">${itemsHtml(o)}</div>
+          <div class="tk-total"><span>Итого</span><div class="tk-sum"><b class="num">${money(o.total_fiat)}</b></div></div>
+          <div class="tk-meta num"><span>Заказ ${esc(o.code)}</span><span>${dateTime(o.paid_at || o.created_at)}</span></div>
+          ${tx ? `<div class="tk-meta num"><span>Транзакция</span><button class="mono link" data-copy="${esc(tx)}" data-label="txid скопирован">${esc(short(tx, 8, 8))}</button></div>` : ''}`)}
+        ${note ? `<p class="ph-note">${note}</p>` : ''}
+        ${main}
+        ${details(false)}
+      </div>
+    </section>`);
+  }
+
+  const visual = payable ? `<div class="qr-card">
+      <div class="qr-frame"><img src="${o.qr_art || o.qr}" alt="QR-код оплаты: ${zecLabel(left)} ${unit()}" width="320" height="320" /><span class="qr-logo"><img src="/assets/logo.png" alt="" /></span></div>
+    </div>`
+    : `<div class="wait-mark${syncing || o.phase === 'confirming' ? ' busy' : ''}"><img src="/assets/studio/takeaway.webp" alt="" /></div>`;
+
+  const count = (o.items || []).reduce((n, i) => n + i.qty, 0);
+  return wrap(`<section class="pay">
+      <div class="pay-visual stage">
+        ${visual}
+        <div class="stage-pills">
+          <span><small>Заказ</small><b class="num">${esc(o.code)}</b></span>
+          <span><small>Позиций</small><b class="num">${count}</b></span>
+          ${payable ? `<span><small>Осталось</small><b class="num" data-cd>${cd.text}</b></span>` : ''}
         </div>
       </div>
-      ${stepsHtml(o)}
-    </section>
-    <div class="bill-side">
-      <section class="panel receipt"><h3 class="panel-t">${svg('receipt', 18)} Состав заказа</h3>${itemsHtml(o)}
-        <div class="rc-total"><span>Итого</span><b class="num">${money(o.total_fiat)}</b></div></section>
-      <section class="panel"><h3 class="panel-t">${svg('zec', 18)} Платёжные данные</h3>
-        ${o.address ? `<div class="kv"><span>Адрес</span><button class="mono link" data-copy="${esc(o.address)}" data-label="Адрес скопирован">${esc(short(o.address, 14, 10))}</button></div>` : ''}
-        <div class="kv"><span>Memo</span><b class="mono">${esc(o.memo)}</b></div>
-        <div class="kv"><span>Сумма</span><b class="num">${zecLabel(o.amount_zec)} ${unit()}</b></div>
-        <div class="kv"><span>Подтверждений</span><b class="num">${o.min_conf}</b></div>
-        <div class="kv"><span>Действует до</span><b class="num">${time(o.expires_at)}</b></div>
-        ${o.payment_uri ? `<details class="uri"><summary>Ссылка ZIP-321</summary><code class="mono">${esc(o.payment_uri)}</code><button class="ghost sm" data-copy="${esc(o.payment_uri)}" data-label="Ссылка скопирована">${svg('copy', 15)} Копировать</button></details>` : ''}
-      </section>
-      ${notesHtml(o)}
-      ${canAct ? `<div class="bill-actions">
-        ${open ? `<button class="btn" data-guest="${o.id}">${svg('monitor', 18)} На экран гостя</button>` : ''}
-        ${open && o.phase !== 'confirming' ? `<button class="btn danger" data-cancel="${o.id}">${svg('close', 18)} Отменить счёт</button>` : ''}
-        ${!open ? `<a class="btn primary" href="#/menu">${svg('plus', 18)} Новый заказ</a>` : ''}
-      </div>` : ''}
-    </div>
-  </div>`;
+      <div class="pay-panel">
+        <header class="pay-head">
+          ${dots(3)}
+          <div class="flow-head"><a class="back" href="#/menu" aria-label="Назад в меню">${svg('back', 22)}</a><h2>Оплата</h2></div>
+        </header>
+        <div class="pay-foot">
+          ${printer(`<div class="tk-body">${itemsHtml(o)}</div>
+            <div class="tk-total"><span>${o.phase === 'underpaid' ? 'Осталось' : 'Итого'}</span><div class="tk-sum">
+              ${payable ? `<button class="amount num" data-copy="${esc(left)}" data-label="Сумма скопирована" aria-label="Скопировать сумму">${sum}</button>` : `<div class="amount num">${sum}</div>`}
+              <p class="fiat num">${fiat}</p>
+            </div></div>`)}
+          <p class="pay-status row-pill"><i class="dot"></i><span>${title}</span></p>
+          ${note ? `<p class="ph-note">${note}</p>` : ''}
+          ${o.phase === 'underpaid' ? `<p class="ph-note num">Получено ${zecLabel(o.seen_zec)} из ${zecLabel(o.amount_zec)} ${unit()}</p>` : ''}
+          ${main}
+          ${links ? `<div class="pay-links">${links}</div>` : ''}
+          ${details(false)}
+        </div>
+      </div>
+    </section>`);
 }
 
 async function renderBill(id) {
@@ -546,7 +576,7 @@ async function renderBill(id) {
   if (!id) {
     const pending = await api('/orders?status=pending&limit=20');
     view(`<section class="empty"><div class="empty-ico">${svg('qr', 30)}</div><h2>Открытого счёта нет</h2>
-      <p>Соберите заказ в меню. Счёт появится здесь с QR-кодом, адресом и ходом подтверждений в сети Zcash.</p>
+      <p>Соберите заказ в меню.</p>
       <a class="btn primary" href="#/menu">${svg('cup', 18)} Перейти в меню</a></section>
       ${pending.length ? `<section class="list-wrap"><h2 class="section-t">Ожидают оплаты</h2><ul class="orders">${pending.map(orderRow).join('')}</ul></section>` : ''}`, 'bill');
     return;
@@ -556,6 +586,8 @@ async function renderBill(id) {
   if (o.status === 'pending') { state.billId = o.id; sessionStorage.setItem('zb.bill', o.id); }
   view(billHtml(o, canAct), 'bill');
   renderChrome('bill');
+  animateBill(o);
+  printReceipt($('.bill'), 160);
   stopBillTimers();
   if (o.status === 'pending') {
     timers.bill = setInterval(() => pollBill(o.id), 2500);
@@ -572,14 +604,21 @@ async function pollBill(id) {
   if (!el || el.dataset.sig === sig(o)) return;
   const wasPaid = prev?.status === 'paid';
   const scroll = window.scrollY;
+  const before = { qr: $('.qr-frame img', el)?.src, phase: el.dataset.phase };
   view(billHtml(o, ['owner', 'barista'].includes(state.role)), 'bill');
   window.scrollTo({ top: scroll });
   renderChrome('bill');
+  $('.bill').classList.add('static'); // a status update must not replay the entrance
+  if (before.phase !== o.phase) $('.pay-visual')?.classList.add('turn');
+  const qr = $('.qr-frame img');
+  if (qr && qr.src !== before.qr) assembleQR(qr);
   const ph = PHASE[o.phase] || PHASE.awaiting;
   announce(`${o.code}: ${ph.title}`);
   if (o.status === 'paid' && !wasPaid) {
     haptic('ok');
-    celebrate();
+    chime();
+    printReceipt($('.bill'), 420);
+    countUp($('.pay .amount'), 0, 900);
     sessionStorage.removeItem('zb.bill');
     state.billId = null;
   } else if (o.phase === 'confirming' || o.phase === 'underpaid') haptic('soft');
@@ -593,41 +632,31 @@ function tickBill() {
   $('.timer')?.style.setProperty('--f', cd.frac.toFixed(3));
   if (cd.frac <= 0) pollBill(o.id);
 }
-function celebrate() {
-  if (reduced.matches) return;
-  const host = $('.paid-mark');
-  if (!host) return;
-  for (let i = 0; i < 18; i++) {
-    const s = document.createElement('span');
-    s.className = 'spark';
-    const a = (i / 18) * Math.PI * 2, r = 110 + Math.random() * 70;
-    s.style.setProperty('--x', Math.cos(a) * r + 'px');
-    s.style.setProperty('--y', Math.sin(a) * r + 'px');
-    s.style.animationDelay = Math.random() * 120 + 'ms';
-    host.append(s);
-    setTimeout(() => s.remove(), 1400);
-  }
-}
-
 // ---------- orders ----------
 const FILTERS = [['', 'Все'], ['pending', 'Ожидают'], ['paid', 'Оплачены'], ['expired', 'Истекли'], ['cancelled', 'Отменены']];
 function orderRow(o) {
   const ph = PHASE[o.phase] || PHASE.awaiting;
   const items = (o.items || []).map((i) => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(', ');
   return `<li><a class="orow" href="#/bill/${o.id}">
-    <span class="orow-ph studio">${o.items?.[0] ? photo(o.items[0], 'ph') : `<img class="ph" src="/assets/3d/${o.status === 'paid' ? 'zec_coin' : 'receipt'}.webp" alt="" loading="lazy" />`}</span>
+    <span class="orow-ph studio">${o.items?.[0] ? photo(o.items[0], 'ph') : `<img class="ph" src="/assets/studio/takeaway.webp" alt="" />`}</span>
     <span class="orow-main"><b><span class="mono">${esc(o.code)}</span> · ${time(o.created_at)}</b><small>${esc(items)}</small></span>
     <span class="orow-sum"><b class="num">${money(o.total_fiat)}</b><small class="num">${zecLabel(o.amount_zec)} ${unit()}</small></span>
-    <span class="pill ${ph.cls}">${ph.title}</span></a></li>`;
+    <span class="pill ${ph.cls}">${o.phase === 'awaiting' ? 'Ожидает оплаты' : ph.title}</span></a></li>`;
+}
+function animateBill(o) {
+  if (o.status !== 'pending') return;
+  assembleQR($('.qr-frame img'));
+  countUp($('.pay .amount'), 0, 900);
+  countUp($('.pay .fiat'), 0, 900);
 }
 async function renderOrders() {
   const q = state.filter ? `?status=${state.filter}&limit=100` : '?limit=100';
   const list = await api('/orders' + q);
-  const shiftNote = state.role === 'barista' ? '<p class="sub">Бариста видит заказы только текущей смены.</p>' : '';
-  view(`<header class="page-head"><div><p class="eyebrow">История</p><h1 class="display">Заказы</h1>${shiftNote}</div>
+  const shiftNote = state.role === 'barista' ? '<p class="sub">Текущая смена</p>' : '';
+  view(`<header class="page-head"><div><h1 class="display">Заказы</h1>${shiftNote}</div>
     <div class="chips" role="tablist">${FILTERS.map(([k, l]) => `<button role="tab" class="chip${state.filter === k ? ' on' : ''}" data-filter="${k}" aria-selected="${state.filter === k}">${l}</button>`).join('')}</div></header>
     ${list.length ? `<ul class="orders">${list.map(orderRow).join('')}</ul>`
-      : `<section class="empty"><div class="empty-ico">${svg('receipt', 30)}</div><h2>Пока пусто</h2><p>Здесь появятся счета и их статус в сети Zcash.</p></section>`}`, 'orders');
+      : `<section class="empty"><div class="empty-ico">${svg('receipt', 30)}</div><h2>Пока пусто</h2></section>`}`, 'orders');
 }
 
 // ---------- zcash ----------
@@ -639,7 +668,7 @@ function zcashLiveHtml() {
     <div class="kpi ${h.cls}"><small>Состояние</small><b>${esc(h.text)}</b><span>${c.lastSyncAt ? 'сверка ' + ago(c.lastSyncAt) : 'сверки ещё не было'}</span></div>
     <div class="kpi"><small>Высота сети</small><b class="num">${c.tip ? c.tip.toLocaleString('ru-RU') : '—'}</b><span>блок ≈ 75 секунд</span></div>
     <div class="kpi"><small>Подтверждений для оплаты</small><b class="num">${c.minConf ?? '—'}</b><span>≈ ${Math.max(1, (c.minConf || 1)) * 75} с после попадания в блок</span></div>
-    <div class="kpi"><small>Проверка оплат</small><b>${esc(prov)}</b><span>${c.lightwalletd ? esc(c.lightwalletd) : state.me.cafe.network === 'main' ? 'Mainnet' : 'Testnet · TAZ'}</span></div>
+    <div class="kpi"><small>Проверка оплат</small><b>${esc(prov)}</b><span>${c.lightwalletd ? esc(c.lightwalletd) : 'lightwalletd'}</span></div>
   </div>`;
 }
 function updateZcashLive() { const el = $('#zlive'); if (el) el.innerHTML = zcashLiveHtml(); }
@@ -649,41 +678,19 @@ async function renderZcash() {
   const key = { configured: state.chain?.viewingKey === true };
   const pays = books ? await api('/payments?limit=12').catch(() => []) : [];
   const r = state.rate || {};
-  const flow = [
-    ['qr', 'Счёт ZIP-321', 'Касса выдаёт новый адрес Orchard и кладёт код заказа в зашифрованный memo.'],
-    ['wallet', 'Гость платит', 'Zashi, Zingo или любой кошелёк считывает сумму и memo из QR.'],
-    ['node', 'lightwalletd', 'Касса скачивает компактные блоки. Полный узел не нужен.'],
-    ['key', 'Ключ просмотра', 'Viewing key расшифровывает входящие ноты. Потратить им нельзя.'],
-    ['check', 'Подтверждение', `После ${state.chain?.minConf || 1} подтверждения заказ закрывается сам.`],
-  ];
-  view(`<header class="page-head"><div><p class="eyebrow">Интеграция</p><h1 class="display">Zcash <i class="italic">в реальном времени</i></h1>
-    <p class="sub">Касса не верит кнопкам и скриншотам. Статус «Оплачено» появляется, только когда нота расшифрована ключом просмотра и набрала подтверждения.</p></div></header>
+  view(`<header class="page-head"><h1 class="display">Zcash</h1></header>
     <section id="zlive">${zcashLiveHtml()}</section>
-    <section class="panel flow-panel"><h3 class="panel-t">${svg('bolt', 18)} Путь платежа</h3>
-      <ol class="flow">${flow.map(([ic, t, d], i) => `<li style="--i:${i}"><span class="flow-ico">${svg(ic, 22)}</span><b>${t}</b><p>${d}</p></li>`).join('')}</ol></section>
-    <div class="two">
-      <section class="panel"><h3 class="panel-t">${svg('shield', 18)} Приватность</h3>
-        <ul class="ticks">
-          <li class="yes">Сумма и memo скрыты в shielded-пуле Orchard</li>
-          <li class="yes">Новый адрес на каждый счёт: платежи не связываются между собой</li>
-          <li class="yes">Сервер хранит только ключ просмотра, ключ траты остаётся у владельца</li>
-          <li class="yes">Выручка кафе не публикуется в открытом блокчейне</li>
-          <li class="no">Отправителя shielded-платежа не видно: возврат только вручную</li>
-        </ul></section>
-      <section class="panel"><h3 class="panel-t">${svg('key', 18)} Ключ просмотра · Unified Viewing Key</h3>
-        ${books ? `<div class="kv"><span>Статус</span><b>${key?.configured ? '<span class="pill ok">Настроен на сервере</span>' : '<span class="pill bad">Не задан</span>'}</b></div>
-        <p class="fine">Ключ раскрывает всю историю входящих платежей, поэтому никогда не передаётся в браузер, Telegram или QR. Бухгалтер получает сверку и CSV, а не сам ключ.</p>`
-        : `<p class="fine">Ключ просмотра хранится только на сервере. Бариста не видит ни ключа, ни выручки.</p>`}
+    <section class="panel"><h3 class="panel-t">${svg('key', 18)} Ключ просмотра</h3>
+        ${books ? `<div class="kv"><span>Статус</span><b>${key?.configured ? '<span class="pill ok">Настроен на сервере</span>' : '<span class="pill bad">Не задан</span>'}</b></div>` : ''}
         <div class="kv"><span>Курс</span><b class="num">${r.rate ? money(r.rate) + ' / ' + unit() : 'нет свежего курса'}</b></div>
-        <div class="kv"><span>Источник курса</span><b>${r.mode === 'fixed' ? 'фиксированный (testnet)' : 'медиана CoinGecko · Binance · Kraken'}</b></div>
+        <div class="kv"><span>Источник курса</span><b>${r.mode === 'fixed' ? 'фиксированный' : 'медиана CoinGecko · Binance · Kraken'}</b></div>
       </section>
-    </div>
     ${books ? `<section class="panel"><h3 class="panel-t">${svg('node', 18)} Последние входящие ноты</h3>
       ${pays.length ? `<ul class="notes">${pays.map((p) => `<li><div class="note-top"><b class="num">${zecLabel(p.zec)} ${unit()}</b><span class="pill ${p.order_id ? 'ok' : 'warn'}">${p.code ? esc(p.code) : 'без заказа'}</span></div>
         <div class="kv"><span>txid</span><button class="mono link" data-copy="${esc(p.txid)}" data-label="txid скопирован">${esc(short(p.txid, 12, 10))}</button></div>
         <div class="kv"><span>Блок · подтверждений</span><b class="num">${p.height || 'мемпул'} · ${p.confirmations}</b></div>
         ${explorer(p.txid) ? `<a class="ext" href="${explorer(p.txid)}" target="_blank" rel="noopener noreferrer" data-ext>${svg('external', 15)} Обозреватель</a>` : ''}</li>`).join('')}</ul>`
-        : '<p class="fine">Входящих нот пока нет. Первая появится здесь сразу после синхронизации.</p>'}</section>` : ''}`, 'zcash');
+        : '<p class="fine">Пока нет платежей.</p>'}</section>` : ''}`, 'zcash');
 }
 
 // ---------- revenue ----------
@@ -694,7 +701,7 @@ async function renderRevenue() {
   const avg = s.orders ? s.fiat / s.orders : 0;
   const maxDay = Math.max(1, ...rep.byDay.map((d) => d.fiat));
   const maxItem = Math.max(1, ...rep.byItem.map((i) => i.fiat));
-  view(`<header class="page-head"><div><p class="eyebrow">Бухгалтерия</p><h1 class="display">Выручка</h1></div>
+  view(`<header class="page-head"><h1 class="display">Выручка</h1>
     <div class="chips">${PERIODS.map(([d, l]) => `<button class="chip${state.period === d ? ' on' : ''}" data-period="${d}">${l}</button>`).join('')}</div></header>
     <div class="kpis">
       <div class="kpi hero"><small>Выручка</small><b class="num">${money(s.fiat)}</b><span>только подтверждённые в сети</span></div>
@@ -718,6 +725,7 @@ async function renderRevenue() {
       <button class="btn" data-csv="/report.csv?days=${state.period}">${svg('download', 18)} Выручка CSV</button>
       <button class="btn" data-csv="/report/reconciliation.csv?days=${state.period}">${svg('download', 18)} Сверка CSV</button>
     </div>`, 'revenue');
+  for (const el of $$('#view .kpi b')) countUp(el, 0, 800);
 }
 async function downloadCsv(path) {
   try {
@@ -734,8 +742,7 @@ async function downloadCsv(path) {
 // ---------- manage ----------
 async function renderManage() {
   const [menu, staff, screen] = await Promise.all([api('/menu?all=1'), api('/staff'), api('/display')]);
-  view(`<header class="page-head"><div><p class="eyebrow">Владелец</p><h1 class="display">Управление</h1>
-    <p class="sub">Цены, стоп-лист, команда и экраны для гостей.</p></div></header>
+  view(`<header class="page-head"><h1 class="display">Управление</h1></header>
     <section class="panel"><h3 class="panel-t">${svg('cup', 18)} Меню и стоп-лист</h3>
       <ul class="mgr">${menu.map((m) => `<li class="${m.active ? '' : 'off'}"><span class="studio">${photo(m, 'ph')}</span>
         <b>${esc(m.name)}<small>${esc(m.category)}</small></b>
@@ -753,7 +760,7 @@ async function renderManage() {
         </form></section>
       <section class="panel"><h3 class="panel-t">${svg('monitor', 18)} Экраны гостя</h3>
         <div class="screen-qr"><img src="${screen.order_qr}" alt="QR самозаказа для столика" width="160" height="160" />
-          <div><b>QR для столика</b><p class="fine">Гость сканирует, собирает заказ и платит со своего телефона.</p>
+          <div><b>QR для столика</b>
           <button class="ghost sm" data-copy="${esc(screen.order_url)}" data-label="Ссылка скопирована">${svg('copy', 15)} Ссылка самозаказа</button></div></div>
         <div class="kv"><span>Экран у кассы</span><button class="ghost sm" data-openurl="${esc(screen.display_url)}">${svg('external', 15)} Открыть</button></div>
         <button class="btn danger sm" data-rotate>${svg('refresh', 16)} Сменить ссылки экранов</button>
@@ -769,14 +776,15 @@ document.addEventListener('click', async (e) => {
   if ((b = el('[data-inc]'))) {
     const id = Number(b.dataset.inc);
     const card = b.closest('.card');
-    if (card && !state.cart.get(id)) flyToCart($('.ph', card));
-    return setQty(id, 1);
+    const img = card && $('.ph', card);
+    setQty(id, 1);
+    return flyToCart(img);
   }
   if ((b = el('[data-dec]'))) return setQty(Number(b.dataset.dec), -1);
   if ((b = el('[data-open]'))) return openProduct(Number(b.dataset.open));
-  if ((b = el('[data-cat]'))) { state.cat = b.dataset.cat; $$('[data-cat]').forEach((c) => { c.classList.toggle('on', c === b); c.setAttribute('aria-selected', c === b); }); drawGrid(); haptic('soft'); return; }
+  if ((b = el('[data-cat]'))) { state.cat = b.dataset.cat; $$('[data-cat]').forEach((c) => { c.classList.toggle('on', c === b); c.setAttribute('aria-selected', c === b); }); $('#grid').classList.add('static'); transition(drawGrid); haptic('soft'); return; }
   if (el('[data-clear]')) { state.cart.clear(); saveCart(); refreshCart(); return; }
-  if (el('[data-cartsheet]')) { openSheet(`<aside class="pos-cart in-sheet">${cartPanel()}</aside>`, 'cart'); return; }
+  if (el('[data-cartsheet]')) { openSheet(`<aside class="pos-cart in-sheet">${cartPanel(true)}</aside>`, 'cart'); printReceipt($('#sheet'), 240); return; }
   if ((b = el('[data-checkout]'))) return checkout(b);
   if (el('[data-close]')) return closeSheet();
   if ((b = el('[data-copy]'))) return copy(b.dataset.copy, b.dataset.label);
@@ -810,7 +818,7 @@ document.addEventListener('click', async (e) => {
   }
 });
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'q') { state.query = e.target.value; drawGrid(); }
+  if (e.target.id === 'q') { state.query = e.target.value; $('#grid').classList.add('static'); transition(drawGrid); }
 });
 document.addEventListener('change', async (e) => {
   const t = e.target;
@@ -845,7 +853,6 @@ async function boot() {
   }
   state.role = state.me.role;
   state.fiat = state.me.cafe.fiat;
-  renderDevbar();
   if (!state.role) {
     view(`<section class="empty"><div class="empty-ico">${svg('users', 30)}</div><h2>Нет доступа к кассе</h2>
       <p>Попросите владельца добавить ваш Telegram ID: <b class="mono">${esc(state.me.user.id)}</b></p></section>`, 'auth');

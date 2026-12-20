@@ -1,0 +1,18 @@
+/* The receipt printer and the payment check mark, shared by the till and the guest screens. */
+.printer { position: relative; width: 100%; }
+.printer .slot { position: relative; z-index: 3; display: block; height: 14px; border-radius: 999px; background: linear-gradient(#000 0%, #060605 65%, #1a1915 100%); box-shadow: inset 0 3px 5px #000, 0 1px 0 rgba(255, 255, 255, .13); }
+.printer .slot::after { content: ""; position: absolute; left: 12%; right: 12%; top: 6px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, #ffd05a, transparent); opacity: 0; transition: opacity .5s; }
+.printer.printing .slot::after { opacity: .9; }
+.printer .feed { position: relative; margin: -7px 7px 0; overflow: hidden; }
+/* the shade the slot casts on the paper */
+.printer .feed::before { content: ""; position: absolute; z-index: 2; top: 0; left: 0; right: 0; height: 18px; background: linear-gradient(rgba(0, 0, 0, .6), transparent); pointer-events: none; }
+.printer .ticket .tk-body { padding-top: 14px; }
+.printer .feed > * { margin: 0; border-top: 0; border-top-left-radius: 6px; border-top-right-radius: 6px; }
+
+.check-mark { width: 68px; height: 68px; margin: 0 auto; }
+.check-mark svg { width: 100%; height: 100%; fill: none; stroke: #f4b728; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.check-mark circle { stroke-dasharray: 189; transform: rotate(-90deg); transform-origin: center; animation: draw-ring .7s cubic-bezier(.45, 0, .2, 1) both; }
+.check-mark path { stroke-width: 3.5; stroke-dasharray: 37; animation: draw-tick .4s .55s cubic-bezier(.45, 0, .2, 1) both; }
+@keyframes draw-ring { from { stroke-dashoffset: 189; } to { stroke-dashoffset: 0; } }
+@keyframes draw-tick { from { stroke-dashoffset: 37; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .check-mark circle, .check-mark path { animation: none; } }
