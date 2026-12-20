@@ -90,7 +90,7 @@ html:has(.guest[data-step="ready"], .guest[data-step="payment-success"]) .guest 
   -webkit-mask: linear-gradient(#000 0 0) 0 0, linear-gradient(#000 0 0) 100% 0, linear-gradient(#000 0 0) 0 100%, linear-gradient(#000 0 0) 100% 100%; -webkit-mask-size: 38px 38px; -webkit-mask-repeat: no-repeat;
   mask: linear-gradient(#000 0 0) 0 0, linear-gradient(#000 0 0) 100% 0, linear-gradient(#000 0 0) 0 100%, linear-gradient(#000 0 0) 100% 100%; mask-size: 38px 38px; mask-repeat: no-repeat; }
 .invoice .qr-panel .qr img.code { image-rendering: auto; }
-.qr-panel .qr .qr-mid { position: absolute; inset: 0; margin: auto; width: 14%; aspect-ratio: 1; height: max-content; display: grid; border-radius: 50%; background: #fff; padding: 2px; }
+.qr-panel .qr .qr-mid { position: absolute; inset: 0; margin: auto; width: 12%; aspect-ratio: 1; height: max-content; display: grid; border-radius: 50%; background: #fff; padding: 2px; }
 .qr-panel .qr .qr-mid img { width: 100%; height: auto; border-radius: 50%; }
 
 /* The same inner blocks as the till: the lit stage and the dark panel, inset in a dark frame. */
@@ -99,4 +99,15 @@ html:has(.guest[data-step="ready"], .guest[data-step="payment-success"]) .guest 
   .guest .menu .selection { margin-inline: -8px; padding: 14px 10px 0; border-radius: 40px; overflow: hidden; background: linear-gradient(180deg, #171613, #121110);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .11), inset 0 0 0 1px rgba(255, 255, 255, .055); }
   .guest .menu .selection h1, .guest .menu .selection > .eyebrow { padding-inline: 8px; }
+}
+
+/* The guest's code is as large as the screen allows, so a weak camera reads it too. */
+.guest .invoice .qr-panel .qr { width: min(84vw, 62vh, 460px); height: auto; aspect-ratio: 1; padding: 8px; }
+.guest.mode-display .invoice .qr-panel .qr { width: min(84vw, 62vh, 560px); }
+@media (min-width: 741px) { .guest.mode-display .invoice .qr-panel .qr { width: min(44vw, 68vh, 560px); } }
+/* On a phone the amount and the receipt use the whole width under the code. */
+@media (max-width: 740px) {
+  .guest .invoice > :is(.invoice-main, .receipt) { align-self: stretch; width: 100%; text-align: center; }
+  .guest .invoice > .receipt { text-align: left; }
+  .guest .invoice .invoice-meta { justify-content: center; }
 }

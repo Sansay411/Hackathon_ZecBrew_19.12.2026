@@ -135,9 +135,11 @@ export function walletAddress(z) {
 
 // Never log argv or forward either output stream. init-fvk takes a viewing key
 // in argv; find-account can print it, and even an execFile error can repeat it.
+export const devtoolEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  /^(path|systemroot|windir|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|ssl_cert_file|ssl_cert_dir)$/i.test(key)));
+
 export function runDevtool(bin, args, { timeoutMs = 600_000 } = {}) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    /^(path|systemroot|windir|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang|ssl_cert_file|ssl_cert_dir)$/i.test(key)));
+  const env = devtoolEnv();
   return new Promise((resolve, reject) => {
     execFile(bin, args, { timeout: timeoutMs, windowsHide: true, env, maxBuffer: 16 << 20 }, (err) => {
       if (!err) return resolve();
@@ -164,6 +166,14 @@ export class DevtoolProvider {
     this.lastSync = 0;
     this.observedTip = null;
     this.syncing = null;
+    this.walletNotes = null;
+    this.mempool = null;
+  }
+
+  /** Last complete wallet read plus what is still in the mempool, without waiting for a sync. */
+  current() {
+    if (!this.walletNotes) return null;
+    return [...this.walletNotes, ...(this.mempool?.pending(this.walletNotes) ?? [])];
   }
 
   ready() { return fs.existsSync(this.dbFile); }
@@ -198,9 +208,10 @@ export class DevtoolProvider {
     // disappeared. Do not send it to the ledger or advertise payable invoices.
     if (!complete || !walletScanReady(tip, height)) throw new Error('Кошелёк ещё синхронизируется или сеть недоступна');
     this.observedTip = tip;
-    return notes.map((n) => ({
+    this.walletNotes = notes.map((n) => ({
       ...n,
       confirmations: n.height == null ? 0 : Math.max(0, height - n.height + 1),
     }));
+    return this.current();
   }
 }

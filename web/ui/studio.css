@@ -194,13 +194,14 @@ body.scrolled #top { background: rgba(11, 10, 8, .82); -webkit-backdrop-filter: 
 .pay .amount small { margin-left: 8px; font-size: .32em; letter-spacing: 0; color: var(--muted); }
 .pay .fiat { margin: 0; font-size: 18px; font-weight: 600; }
 .pay-head { width: min(100%, 390px); }
-.pay .qr-card { position: relative; width: clamp(170px, 100dvh - 600px, 320px); max-width: calc(100vw - 80px); padding: 12px; border-radius: 24px; background: #fff; box-shadow: 0 26px 46px -28px rgba(40, 32, 8, .55); animation: none; }
+/* As large as the screen allows: a weak camera must read it from arm's length. The receipt below may scroll. */
+.pay .qr-card { position: relative; width: min(100%, 460px, max(280px, 100dvh - 230px)); max-width: calc(100vw - 44px); padding: 8px; border-radius: 22px; background: #fff; box-shadow: 0 26px 46px -28px rgba(40, 32, 8, .55); animation: none; }
 /* four viewfinder corners */
-.pay .qr-card::before { content: ""; position: absolute; inset: -11px; border: 2px solid #b98a12; border-radius: 34px; pointer-events: none;
+.pay .qr-card::before { content: ""; position: absolute; inset: -7px; border: 2px solid #b98a12; border-radius: 28px; pointer-events: none;
   -webkit-mask: linear-gradient(#000 0 0) 0 0, linear-gradient(#000 0 0) 100% 0, linear-gradient(#000 0 0) 0 100%, linear-gradient(#000 0 0) 100% 100%; -webkit-mask-size: 38px 38px; -webkit-mask-repeat: no-repeat;
   mask: linear-gradient(#000 0 0) 0 0, linear-gradient(#000 0 0) 100% 0, linear-gradient(#000 0 0) 0 100%, linear-gradient(#000 0 0) 100% 100%; mask-size: 38px 38px; mask-repeat: no-repeat; }
 .pay .qr-frame > img { display: block; width: 100%; height: auto; image-rendering: auto; }
-.pay .qr-logo { width: 16%; height: 16%; padding: 2px; border-radius: 50%; background: #fff; }
+.pay .qr-logo { width: 12%; height: 12%; padding: 2px; border-radius: 50%; background: #fff; }
 .pay .qr-logo img { border-radius: 50%; }
 .wait-mark { width: clamp(190px, 100dvh - 525px, 320px); height: auto; aspect-ratio: 1; display: grid; place-items: center; background: none; }
 .wait-mark img { width: 100%; filter: drop-shadow(0 22px 18px rgba(30, 24, 8, .24)); }
@@ -274,8 +275,6 @@ html:has(.pay.won) body { background: radial-gradient(80% 40% at 50% 0%, rgba(24
   body:has(#view .stage) .brand { color: #15130e; }
   body:has(#view .stage) .brand i { color: #8a6200; }
   .bill .pay-panel { margin: var(--edge) calc(var(--edge) - var(--pad)) 0; padding: 14px 18px 12px; }
-  /* Telegram's buttons take the top of a fullscreen phone; the code gives up that height. */
-  .tg-immersive .pay:not(.won) .qr-card { width: clamp(156px, 100dvh - 610px - var(--safe-top), 320px); }
   .tg-immersive #view[data-tab="bill"] .pay:not(.won) .pay-visual.stage { gap: 10px; padding-top: calc(var(--safe-top) - var(--hard-top) + 4px); padding-bottom: 12px; }
   .tg-immersive .pay:not(.won) .pay-head .dots { display: none; }
   .tg-immersive .pay:not(.won) :is(.pay-panel, .pay-foot) { gap: 6px; }
@@ -308,7 +307,8 @@ html:has(.pay.won) body { background: radial-gradient(80% 40% at 50% 0%, rgba(24
   .pay:not(.won) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; min-height: calc(100dvh - 180px); }
   .pay-visual.stage { border-radius: var(--r-xl); }
   .pay:not(.won) .pay-panel { margin: 0; align-content: center; padding: 28px; border-radius: var(--r-xl); border: 1px solid var(--line); background: #121110; }
-  .pay .qr-card, .wait-mark { width: clamp(260px, 100dvh - 420px, 380px); }
+  .wait-mark { width: clamp(260px, 100dvh - 420px, 380px); }
+  .pay .qr-card { width: min(100%, clamp(320px, 100dvh - 250px, 520px)); }
   .sheet-card { max-width: 480px; margin-inline: auto; }
   .pos-side > .stage { height: 360px; padding: 18px 16px; border-radius: var(--r-xl); }
 }

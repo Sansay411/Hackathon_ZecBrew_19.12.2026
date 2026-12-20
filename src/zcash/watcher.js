@@ -153,6 +153,17 @@ export class PaymentWatcher {
     return age >= 0 && age <= Math.max(30_000, this.pollMs * 2);
   }
 
+  /** A mempool sighting must not wait for the chain sync that may be running. */
+  flash() {
+    const notes = this.readyForPayment() ? this.provider.current?.() : null;
+    if (!notes) return void this.tick();
+    try {
+      this.orders.ingestPayments(notes, { minConf: this.minConf, provider: this.provider.name, syncedAt: this.provider.lastSync });
+    } catch {
+      this.tick(); // the regular poll reports the reason
+    }
+  }
+
   tick() {
     if (this.inFlight) return this.inFlight;
     const work = this.#poll();

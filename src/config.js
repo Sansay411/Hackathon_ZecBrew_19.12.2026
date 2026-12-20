@@ -34,11 +34,11 @@ export const config = {
     minConf: Number(env.ZCASH_MINCONF ?? 1),
     // Недоплата до стольких zat считается оплатой (0 = строго). 1000 zat = шаг округления суммы.
     toleranceZat: Number(env.ZCASH_TOLERANCE_ZAT || 0),
-    pollMs: Number(env.POLL_MS || 5000),
+    pollMs: Number(env.POLL_MS || 2000),
     lightwalletd: env.LIGHTWALLETD || (env.ZCASH_NETWORK === 'main' ? 'zec.rocks:443' : 'testnet.zec.rocks:443'),
     devtoolBin: env.DEVTOOL_BIN || 'zcash-devtool',
     walletDir: env.DEVTOOL_WALLET_DIR || './data/viewonly-wallet',
-    syncMs: Number(env.SYNC_MS || 15000),
+    syncMs: Number(env.SYNC_MS || 4000),
   },
 };
 

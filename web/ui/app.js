@@ -449,7 +449,7 @@ function openProduct(id) {
 const PHASE = {
   awaiting: { cls: 'idle', title: 'Сканируйте и платите', note: '' },
   underpaid: { cls: 'warn', title: 'Получено частично', note: 'Сумма меньше счёта. QR уже обновлён на остаток.' },
-  confirming: { cls: 'info', title: 'Платёж виден, подтверждаем', note: 'Платёж в мемпуле или ждёт блока. Это ещё не оплата: не отдавайте заказ и не просите платить повторно.' },
+  confirming: { cls: 'ok', title: 'Оплата получена', note: 'Сеть подтвердит её в ближайшем блоке. Повторно платить не нужно.' },
   paid: { cls: 'ok', title: 'Оплачено', note: '' },
   paid_late: { cls: 'ok', title: 'Оплачено после срока', note: 'Платёж подтверждён в сети, но пришёл после истечения счёта. Помечен для бухгалтера.' },
   expired: { cls: 'mute', title: 'Срок счёта истёк', note: 'Перевод не поступил. Выставьте новый счёт.' },
@@ -458,6 +458,8 @@ const PHASE = {
   cancelled_paid: { cls: 'warn', title: 'Отменён, но платёж есть', note: 'Нужен возврат вручную: отправитель shielded-платежа не виден.' },
 };
 const minConfOf = (o) => (o.payments?.length ? Math.min(...o.payments.map((p) => p.confirmations || 0)) : 0);
+// The payment is in the network: the screen celebrates at once, revenue waits for a block.
+const arrived = (o) => o?.status === 'paid' || (o?.status === 'pending' && o.phase === 'confirming');
 const sig = (o) => [o.status, o.phase, o.seen_zat, o.remaining_zat, ...(o.payments || []).map((p) => `${p.txid}:${p.confirmations}`)].join('|');
 
 function notesHtml(o) {
@@ -491,14 +493,14 @@ function billHtml(o, canAct) {
     && o.payment_ready !== false && typeof o.payment_uri === 'string' && o.payment_uri.startsWith('zcash:') && Boolean(o.qr);
   const syncing = open && o.phase !== 'confirming' && !payable && alive;
   const cd = countdown(o);
-  const done = o.status === 'paid';
+  const done = arrived(o);
   const left = o.phase === 'underpaid' ? o.remaining_zec : o.amount_zec;
   const title = syncing ? 'Готовим QR-код' : ph.title;
   const note = syncing ? 'Пока не отправляйте платёж.' : ph.note;
   const sum = `${zecLabel(done ? (o.seen_zec || o.amount_zec) : left)}<small>${unit()}</small>`;
   const fiat = money(o.phase === 'underpaid' ? o.remaining_fiat : o.total_fiat);
   const main = !canAct ? ''
-    : open ? `<button class="btn primary block" data-guest="${o.id}">Показать гостю</button>`
+    : open && !done ? `<button class="btn primary block" data-guest="${o.id}">Показать гостю</button>`
     : `<a class="btn primary block" href="#/menu">Новый заказ</a>`;
   const links = [
     payable ? `<a href="${esc(o.payment_uri)}" data-wallet>${svg('wallet', 17)} Кошелёк</a>` : '',
@@ -589,7 +591,7 @@ async function renderBill(id) {
   printReceipt($('.bill'), 160);
   stopBillTimers();
   if (o.status === 'pending') {
-    timers.bill = setInterval(() => pollBill(o.id), 2500);
+    timers.bill = setInterval(() => pollBill(o.id), 1200);
     timers.tick = setInterval(tickBill, 1000);
   }
 }
@@ -601,7 +603,7 @@ async function pollBill(id) {
   state.bill = o;
   const el = $('.bill');
   if (!el || el.dataset.sig === sig(o)) return;
-  const wasPaid = prev?.status === 'paid';
+  const wasPaid = arrived(prev);
   const scroll = window.scrollY;
   const before = { qr: $('.qr-frame img', el)?.src, phase: el.dataset.phase };
   view(billHtml(o, ['owner', 'barista'].includes(state.role)), 'bill');
@@ -613,14 +615,14 @@ async function pollBill(id) {
   if (qr && qr.src !== before.qr) assembleQR(qr);
   const ph = PHASE[o.phase] || PHASE.awaiting;
   announce(`${o.code}: ${ph.title}`);
-  if (o.status === 'paid' && !wasPaid) {
+  if (arrived(o) && !wasPaid) {
     haptic('ok');
     chime();
     printReceipt($('.bill'), 420);
     countUp($('.pay .amount'), 0, 900);
     sessionStorage.removeItem('zb.bill');
     state.billId = null;
-  } else if (o.phase === 'confirming' || o.phase === 'underpaid') haptic('soft');
+  } else if (o.phase === 'underpaid') haptic('soft');
   if (o.status !== 'pending') stopBillTimers();
 }
 function tickBill() {

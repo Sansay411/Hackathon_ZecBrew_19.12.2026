@@ -159,7 +159,7 @@ export class CafeService extends EventEmitter {
 
     this.#ensurePaymentReady();
     const code = genCode();
-    const memo = `${this.config.cafeName} ${code}`;
+    const memo = code; // short: every byte makes the QR denser
     const created = new Date();
     const expires = new Date(created.getTime() + this.config.orderTtlMin * 60_000);
 
@@ -463,7 +463,6 @@ function decorate(o, config, paymentReady = true) {
       address: o.address,
       amountZat: remaining || o.amount_zat,
       memo: o.memo,
-      label: config.cafeName,
     }) : null,
   };
 }

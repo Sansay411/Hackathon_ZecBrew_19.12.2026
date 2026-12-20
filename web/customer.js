@@ -44,6 +44,8 @@ const count = () => [...cart.values()].reduce((n, q) => n + q, 0);
 const gratuity = (pct = tip) => Math.round(total() * pct / 100);
 const live = () => order?.status === 'pending';
 const confirming = () => live() && order.phase === 'confirming';
+// Seen in the mempool: the guest is done, the till counts it after a block.
+const arrived = o => o?.status === 'paid' || (o?.status === 'pending' && o.phase === 'confirming');
 const hasQr = o => o?.payment_ready !== false && Boolean(o?.qr);
 const remainingTime = () => Math.max(0, Math.ceil((Date.parse(order?.expires_at) - Date.now()) / 1000)) || 0;
 const clock = () => `${Math.floor(remainingTime() / 60)}:${pad(remainingTime() % 60)}`;
@@ -425,7 +427,7 @@ function renderPaid(fresh) {
       <section class="feature">${product(hero, fresh ? 'brew' : 'ready')}</section>
       <section class="thanks" role="status">
         <div class="check-mark"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30"/><path d="M20.5 33.5l8 8 15.5-17"/></svg></div>
-        <div class="eyebrow">${tr('Оплачено', 'Paid')}</div>
+        <div class="eyebrow">${o.status === 'paid' ? tr('Оплачено', 'Paid') : tr('Оплата получена', 'Payment received')}</div>
         <h1 aria-label="${tr('Код заказа','Order code')} ${esc(o.code)}">${esc(o.code)}</h1>
         <p>${prompt}</p>
         ${selfOrder ? `<div class="printer"><i class="slot" aria-hidden="true"></i><div class="feed">${receipt(o, true)}</div></div>` : ''}
@@ -454,7 +456,7 @@ function accept(o, force = false, generation = visibilityGeneration) {
   const signature = JSON.stringify([o?.code, o?.status, o?.phase, o?.confirmations, o?.remaining_zec,
     o?.expires_at, hasQr(o), o?.payment_uri, cafe, !o && menu, !o && rate]);
   const changed = lastSignature !== signature;
-  const fresh = o?.status === 'paid' && (order?.status !== 'paid' || order.code !== o.code);
+  const fresh = arrived(o) && (!arrived(order) || order.code !== o.code);
   order = o;
   lastSignature = signature;
   if (!changed && !force) return;
@@ -464,14 +466,14 @@ function accept(o, force = false, generation = visibilityGeneration) {
     return selfOrder ? renderMenu() : showcase();
   }
   if (fresh && selfOrder) vibrate(true);
-  if (o.status === 'paid') renderPaid(fresh);
+  if (arrived(o)) renderPaid(fresh);
   else renderInvoice();
 }
 
 function schedule() {
   clearTimeout(pollTimer);
   if (step !== 'error' && (!selfOrder || (saved && live()))) {
-    pollTimer = setTimeout(poll, selfOrder ? 2000 : 1500);
+    pollTimer = setTimeout(poll, selfOrder ? 1200 : 1000);
   }
 }
 
@@ -573,7 +575,7 @@ document.addEventListener('click', async e => {
     if (step === 'cart') return renderCart();
     if (step === 'showcase') return showcase();
     // Translation is a repaint, not a fresh server snapshot.
-    if (order?.status === 'paid') return renderPaid(false);
+    if (arrived(order)) return renderPaid(false);
     if (order) return renderInvoice();
     return accept(null, true);
   }

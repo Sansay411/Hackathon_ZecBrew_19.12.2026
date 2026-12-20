@@ -12,6 +12,8 @@
 
 Нужны Node.js 22.13+ и [zcash-devtool](https://github.com/zcash/zcash-devtool), собранный вне проекта (`cargo build --release --locked` в его исходниках). Нужны команды `wallet init-fvk`, `sync`, `enhance`, `find-account`, `generate-address -p orchard`. Проверь их через `zcash-devtool wallet --help` и `zcash-devtool wallet generate-address --help`. Если бинарник не в PATH, используй полный путь.
 
+Чтобы оплата появлялась за секунды, до блока, примени наш патч в исходниках zcash-devtool (ревизия `8e760fe`) и собери снова: `git apply <путь к кассе>/tools/zcash-devtool-watch-mempool.patch`. Он добавляет только чтение мемпула (`wallet watch-mempool`). Без него касса работает как раньше и видит платёж после блока.
+
 В PowerShell из папки с `package.json`:
 
 ```powershell

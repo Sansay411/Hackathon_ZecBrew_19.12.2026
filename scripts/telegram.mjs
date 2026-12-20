@@ -55,6 +55,6 @@ if (key) {
 
 const till = spawn(process.execPath, ['scripts/zcash-check.mjs', '--testnet', '--start'], {
   stdio: 'inherit',
-  env: { ...process.env, PUBLIC_URL: url, MINI_APP_URL: miniAppUrl, DEV_AUTH: '0', PORT: String(PORT), DB_PATH: './data/telegram.db' },
+  env: { ...process.env, PUBLIC_URL: url, MINI_APP_URL: miniAppUrl, DEV_AUTH: '0', POLL_MS: '2000', SYNC_MS: '4000', PORT: String(PORT), DB_PATH: './data/telegram.db' },
 });
 till.on('exit', (code) => process.exit(code ?? 0));

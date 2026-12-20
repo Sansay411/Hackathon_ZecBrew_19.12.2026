@@ -96,7 +96,7 @@ const startOfDay = () => {
 export async function withQr(order) {
   if (!order) return order;
   if (!order.payment_uri) return { ...order, qr: null, qr_art: null };
-  const qr = await QRCode.toDataURL(order.payment_uri, { margin: 1, width: 560, errorCorrectionLevel: 'Q' });
+  const qr = await QRCode.toDataURL(order.payment_uri, { margin: 2, width: 720, errorCorrectionLevel: 'M' });
   return { ...order, qr, qr_art: qrArt(order.payment_uri) };
 }
 

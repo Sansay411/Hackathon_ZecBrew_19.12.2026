@@ -7,7 +7,8 @@ import { openDb } from './db.js';
 import { CafeService } from './services/orders.js';
 import { RateService } from './zcash/rates.js';
 import { MockProvider, PaymentWatcher, RpcProvider } from './zcash/watcher.js';
-import { DevtoolProvider } from './zcash/devtool.js';
+import { DevtoolProvider, devtoolEnv } from './zcash/devtool.js';
+import { MempoolWatch } from './zcash/mempool.js';
 import { LightwalletdClient } from './zcash/lightwalletd.js';
 import { createApi } from './api.js';
 import { createPublicApi } from './display.js';
@@ -61,6 +62,17 @@ watcher = new PaymentWatcher({ orders: cafe, provider: makeProvider(), minConf: 
   log: { info() {}, error: () => console.error('[watcher] Ошибка сверки. Проверьте подключение к сети и настройки кошелька.') },
 });
 watcher.start();
+
+// Zcash blocks take over a minute; the mempool shows a payment within seconds.
+if (z.provider === 'devtool') {
+  const { provider } = watcher;
+  provider.mempool = new MempoolWatch({
+    bin: z.devtoolBin, args: ['wallet', '-w', z.walletDir, 'watch-mempool', '-s', z.lightwalletd],
+    env: devtoolEnv(), onPayment: () => watcher.flash(),
+  });
+  provider.mempool.start();
+  process.once('exit', () => provider.mempool.stop());
+}
 
 const app = express();
 app.disable('x-powered-by');
