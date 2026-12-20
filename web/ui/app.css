@@ -393,7 +393,7 @@ body.locked { overflow: hidden; }
 
 /* ---------- toast ---------- */
 #toast { position: fixed; z-index: 100; left: 50%; top: calc(var(--safe-top) + 14px); transform: translate(-50%, -30px); opacity: 0; pointer-events: none;
-  padding: 12px 20px; border-radius: var(--r-pill); color: #fff; background: #141210; border: 1px solid var(--line-2); box-shadow: 0 20px 40px -10px rgba(20, 18, 16, .16); font-weight: 500; font-size: 14px; transition: all .4s var(--ease); max-width: calc(100vw - 32px); }
+  padding: 12px 20px; border-radius: var(--r-pill); color: #fff; background: #141210; border: 1px solid var(--line-2); box-shadow: 0 20px 40px -10px rgba(20, 18, 16, .16); font-weight: 500; font-size: 14px; transition: all .4s var(--ease); width: max-content; max-width: calc(100vw - 32px); }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 #toast.bad { color: #ffb3a8; }
 

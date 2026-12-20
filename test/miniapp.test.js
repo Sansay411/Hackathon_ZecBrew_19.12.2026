@@ -34,5 +34,6 @@ test('the Serverless build holds the screens and the till address, and no server
   for (const page of ['index.html', 'customer.html']) {
     for (const [, path] of (await read(page)).matchAll(/(?:src|href)="\/([^"]+\.(?:js|css))"/g)) await read(path);
   }
+  await read('customer-i18n.js');
   for (const path of ['src/server.js', 'server.js', 'env.telegram']) await assert.rejects(read(path));
 });

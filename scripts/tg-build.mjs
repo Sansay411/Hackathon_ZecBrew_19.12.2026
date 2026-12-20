@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const FILES = [
-  'manifest.webmanifest', 'icons.js', 'draft.js', 'fullscreen.js', 'reconciliation.js', 'customer.js',
+  'manifest.webmanifest', 'icons.js', 'draft.js', 'fullscreen.js', 'reconciliation.js', 'customer.js', 'customer-i18n.js',
   'theme.css', 'customer.css', 'customer-studio.css',
   'ui/app.js', 'ui/team.js', 'ui/chrome.js', 'ui/motion.js',
   'ui/tokens.css', 'ui/app.css', 'ui/motion.css', 'ui/studio.css', 'ui/receipt.css',

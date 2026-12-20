@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import * as i18n from '../web/ui/site-i18n.js';
+import * as guestI18n from '../web/customer-i18n.js';
 
 // Run the shipped entry scripts, replacing only their browser/asset imports and the fetch transport.
 // No real network, Telegram sessions, wallets, timers, or database are involved.
@@ -44,7 +45,7 @@ function browser({ url = 'https://fixture.example/customer?t=fixture&mode=order&
     setInterval: (f,d) => {timers.set(++handle,{f,d}); return handle;}, clearInterval: k => timers.delete(k),
     matchMedia: () => ({ matches: true, addEventListener() {} }), addEventListener: w.addEventListener,
     IntersectionObserver: class { observe() {} }, URLSearchParams, URL, AbortController, TextEncoder, crypto: webcrypto,
-    sessionStorage, localStorage, ...i18n,
+    sessionStorage, localStorage, ...i18n, ...guestI18n,
     iconHtml: () => '', iconName: () => '', ui3d: () => '', svg: () => '', initTelegram: async () => telegram,
     matchTelegramChrome() {}, configureFullscreen() {}, countUp() {}, bump() {}, fly() {}, assembleQR() {}, chime(){}, printReceipt(){},
   });
@@ -148,4 +149,24 @@ test('storefront distinguishes empty/offline and recovers changed menu, amount a
   await b.run('load()'); b.run("applyLang('en')"); assert.match(b.node('#menu-grid').innerHTML,/\$2\.49/); assert.match(b.node('#tabs').innerHTML,/Tea/);
   down=true; await b.run('load()'); assert.match(b.node('#menu-grid').innerHTML,/menu is offline/); assert.doesNotMatch(b.node('#menu-grid').innerHTML,/Custom tea/);
   down=false; data={ ...data,menu:[] }; await b.events.get('online')(); assert.match(b.node('#menu-grid').innerHTML,/No items/);
+});
+
+test('guest screen switches RU / KZ / EN consistently, shares zb.site.lang, and accepts lang=kz', async () => {
+  const keys = Object.keys(guestI18n.GUEST_TEXT.ru).sort();
+  assert.deepEqual(Object.keys(guestI18n.GUEST_TEXT.kk).sort(), keys);
+  assert.deepEqual(Object.keys(guestI18n.GUEST_TEXT.en).sort(), keys);
+  const ls = memory();
+  const sample = { ...menu, menu: [{ id: 1, name: 'Капучино', category: 'Кофе', price_fiat: 1400 }] };
+  const b = browser({ url: 'https://fixture.example/customer?t=fixture&mode=order&lang=kz', localStorage: ls, fetch: async () => ok(sample) });
+  await waitFor(() => b.step() === 'menu');
+  assert.equal(b.run('document.documentElement.lang'), 'kk');
+  assert.match(b.html(), /Мәзір/); assert.match(b.html(), /Бәрі/);
+  await b.click('[data-lang]', { lang: 'en' });
+  assert.equal(ls.getItem('zb.site.lang'), 'en');
+  assert.equal(b.run('document.documentElement.lang'), 'en');
+  assert.match(b.html(), /Cappuccino/); assert.match(b.html(), /Menu/);
+  await b.click('[data-lang]', { lang: 'ru' });
+  assert.equal(ls.getItem('zb.site.lang'), 'ru');
+  assert.equal(b.run('document.documentElement.lang'), 'ru');
+  assert.match(b.html(), /Меню/); assert.match(b.html(), /Капучино/);
 });
