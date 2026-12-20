@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { openDb, assertLedgerScope } from '../src/db.js';
 import { listenHost, unsafeConfigError } from '../src/config.js';
 import { botIntro, money } from '../src/bot.js';
-import { helperEnv, tillEnv, telegramLedger, tunnelAddress, childResult, superviseSession, stageStaticProject, staticPublishSpec, rememberStaticPublish, waitForTill } from '../scripts/telegram-runtime.mjs';
+import { helperEnv, tillEnv, telegramLedger, tunnelAddress, childResult, superviseSession, stageStaticProject, staticPublishSpec, rememberStaticPublish, waitForTill, whenBotAllowed, beginBot, BEGIN_BOT, BOT_READY, BOT_FAILED } from '../scripts/telegram-runtime.mjs';
 import { buildMiniApp } from '../scripts/tg-build.mjs';
 
 function temp(t) {
@@ -84,6 +84,31 @@ test('a tunnel exit both before and after the public URL stops the paired sessio
   working.emit('exit', 23, null);
   await assert.rejects(session, /restart npm run telegram/);
   assert.equal(stops, 1);
+});
+test('hosted boot waits for committed static publication before polling and reports child startup', async () => {
+  let started = 0;
+  const ctx = new EventEmitter();
+  ctx.connected = true;
+  assert.equal(whenBotAllowed(ctx,true,()=>{ started++; }),true);
+  ctx.emit('message','unrelated');
+  assert.equal(started,0);
+  ctx.emit('message',BEGIN_BOT);
+  ctx.emit('message',BEGIN_BOT);
+  assert.equal(started,1);
+  assert.equal(whenBotAllowed(new EventEmitter(),true,()=>{ started++; }),false);
+  assert.equal(whenBotAllowed(new EventEmitter(),false,()=>{ started++; }),true);
+  assert.equal(started,2);
+  for (const expected of [BOT_READY,BOT_FAILED]) {
+    const child = new EventEmitter();
+    child.connected = true;
+    child.send = (message,callback) => {
+      assert.equal(message, BEGIN_BOT);
+      callback();
+      child.emit('message', expected);
+    };
+    assert.equal(await beginBot(child,new Promise(()=>{})),expected===BOT_READY);
+    assert.equal(child.listenerCount('message'),0);
+  }
 });
 test('hosted readiness requires the public devtool API and a protected staff branch at the stable CORS origin', async () => {
   const calls = [];

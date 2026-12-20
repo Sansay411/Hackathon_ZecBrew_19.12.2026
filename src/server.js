@@ -14,6 +14,7 @@ import { createApi } from './api.js';
 import { createPublicApi } from './display.js';
 import { createBot } from './bot.js';
 import { miniAppCors } from './cors.js';
+import { whenBotAllowed, BOT_READY, BOT_FAILED } from '../scripts/telegram-runtime.mjs';
 
 // MockProvider is a unit-test double only. The running till never simulates payments:
 // every «paid» status comes from a note decrypted with the shop's viewing key.
@@ -101,11 +102,31 @@ app.listen(config.port, listenHost(config), () => {
 });
 
 if (config.botToken) {
-  ({ bot } = createBot({ cafe, config, watcher }));
-  bot.start({ onStart: (me) => console.log(`   бот: @${me.username}`) }).catch(() => console.error('[bot] Не удалось запустить бота; проверьте BOT_TOKEN и подключение.'));
-  const stop = () => bot.stop().finally(() => process.exit(0));
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
+  const signal = value => { if (process.connected) process.send(value, () => {}); };
+  const startBot = () => {
+    ({ bot } = createBot({ cafe, config, watcher }));
+    let polled = false;
+    bot.api.config.use(async (send, method, payload, abort) => {
+      const outcome = await send(method, payload, abort);
+      if (!polled && method === 'getUpdates' && outcome.ok) {
+        polled = true;
+        signal(BOT_READY);
+      }
+      return outcome;
+    });
+    bot.start({ drop_pending_updates: false, onStart: me => {
+      console.log(`   бот: @${me.username}`);
+    } }).catch(() => {
+      console.error('[bot] Не удалось запустить бота; проверьте BOT_TOKEN и подключение.');
+      signal(BOT_FAILED);
+    });
+    const stop = () => bot.stop().finally(() => process.exit(0));
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  };
+  if (!whenBotAllowed(process, process.env.ZECBREW_WAIT_TO_POLL === '1', startBot)) {
+    console.error('[bot] Ожидается запуск через Telegram launcher с IPC.');
+  }
 } else {
   console.log('   BOT_TOKEN не задан — бот не запущен');
 }

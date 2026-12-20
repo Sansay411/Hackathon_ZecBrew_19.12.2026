@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import net from 'node:net';
 import { buildMiniApp } from './tg-build.mjs';
-import { helperEnv, tillEnv, childResult, tunnelAddress, superviseSession, stageStaticProject, staticPublishSpec, rememberStaticPublish, waitForTill } from './telegram-runtime.mjs';
+import { helperEnv, tillEnv, childResult, tunnelAddress, superviseSession, stageStaticProject, staticPublishSpec, rememberStaticPublish, waitForTill, beginBot } from './telegram-runtime.mjs';
 
 const PORT = 3001;
 const children = new Set();
@@ -53,7 +53,8 @@ async function main() {
       if (isStopping()) return;
     }
     const till = start(process.execPath, ['scripts/zcash-check.mjs', '--testnet', '--start'],
-      { stdio: 'inherit', env: tillEnv(env, url, miniAppUrl, PORT) });
+      { stdio: publish ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
+        env: { ...tillEnv(env, url, miniAppUrl, PORT), ZECBREW_WAIT_TO_POLL: publish ? '1' : '0' } });
     await waitForTill({ url, miniAppUrl, exited: till.exited, isStopping });
     if (isStopping()) return;
     if (publish) {
@@ -66,6 +67,9 @@ async function main() {
         if (code !== 0) throw new Error('Hosted Mini App update failed. No replacement public destination was selected.');
         try { await rememberStaticPublish(root, staging); }
         catch { console.warn('Hosted screens updated, but their revision metadata could not be saved locally.'); }
+        if (!isStopping() && !await beginBot(till.child, till.exited)) {
+          console.warn('Hosted screens and till are live, but Telegram polling was not confirmed. Check the bot.');
+        }
     }
     const code = await till.exited;
     if (code) throw new Error('Till process stopped. Check the preflight/startup diagnostic above.');

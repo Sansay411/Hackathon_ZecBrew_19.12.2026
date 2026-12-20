@@ -77,6 +77,42 @@ export async function waitForTill({ url, miniAppUrl, exited, isStopping, fetchIm
   await Promise.race([probe(), exited.then(() => { if (!isStopping()) throw new Error('Till stopped before it was ready.'); })]);
 }
 
+// Static publication may attach Telegram Serverless's webhook again. Keep
+// grammY idle until the static-only push completes, then let it acquire
+// polling itself without dropping pending user updates.
+export const BEGIN_BOT = 'zecbrew:begin-bot';
+export const BOT_READY = 'zecbrew:bot-ready';
+export const BOT_FAILED = 'zecbrew:bot-failed';
+export function whenBotAllowed(channel, deferred, start) {
+  if (!deferred) { start(); return true; }
+  if (!channel.connected) return false;
+  function receive(message) {
+    if (message !== BEGIN_BOT) return;
+    channel.off('message', receive);
+    start();
+  }
+  channel.on('message', receive);
+  return true;
+}
+export async function beginBot(child, exited, timeoutMs = 60000) {
+  let receive, timer;
+  try {
+    return await Promise.race([
+      exited.then(() => false),
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+        receive = value => {
+          if (value === BOT_READY) resolve(true);
+          else if (value === BOT_FAILED) resolve(false);
+        };
+        child.on('message', receive);
+        if (!child.connected) { resolve(false); return; }
+        child.send(BEGIN_BOT, err => { if (err) resolve(false); });
+      }),
+    ]);
+  } finally { clearTimeout(timer); if (receive) child.off('message', receive); }
+}
+
 // Capture exit/error even between reading the URL and spawning the till.
 export const childResult = child => new Promise(resolve => {
   child.once('error', () => resolve(1));
