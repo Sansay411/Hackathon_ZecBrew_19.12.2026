@@ -135,6 +135,9 @@ test('POS: Zcash tiles and administration fit compact Telegram windows', { skip:
     ...Array.from({length:7}, (_, i) => ({id:i+4, name:'Капучино с карамелью', category:'Фирменные напитки', price_fiat:1600, active:1})),
   ];
   const svg = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E';
+  const profile = {id:42, status:'active', role:'barista', position:'Обжарщик в смене', name:'Анна', editable:true,
+    stats:{fiat:0,zec:0,paid:0,orders:0,average:0,tips:0,cancelled:0,expired:0,pending:0,byDay:[],top:[],recent:[]}};
+  const teamWrites = [];
   await context.route('**/*', async route => {
     const url = new URL(route.request().url()), path = decodeURIComponent(url.pathname);
     if (url.hostname !== 'pos.invalid') return route.abort();
@@ -145,9 +148,18 @@ test('POS: Zcash tiles and administration fit compact Telegram windows', { skip:
       '/api/rate':{rate:100,fresh:true,mode:'live'},
       '/api/payments':[],
       '/api/team':[],
+      '/api/team/42':profile,
+      '/api/team/42/invite':{code:'local-fixture-invite'},
       '/api/guests':{mode:'open',guests:[]},
       '/api/display':{order_qr:svg,order_url:'https://pos.invalid/customer',display_url:'https://pos.invalid/display'},
     };
+    if ((path === '/api/team' && route.request().method() === 'POST') ||
+        (path === '/api/team/42' && route.request().method() === 'PATCH')) {
+      const fields = route.request().postDataJSON();
+      teamWrites.push(fields);
+      if (route.request().method() === 'PATCH') Object.assign(profile,fields);
+      return route.fulfill({json:profile});
+    }
     if (path.startsWith('/api/')) return route.fulfill({ status: path in responses ? 200 : 404, json:responses[path] ?? {} });
     const file=resolve(web,'.'+path);
     if (!file.startsWith(resolve(web)+sep) || !existsSync(file)) return route.abort();
@@ -193,4 +205,38 @@ test('POS: Zcash tiles and administration fit compact Telegram windows', { skip:
     assert.equal(await page.locator('[data-rotate]').evaluate(el=>
       document.activeElement === el && el.getBoundingClientRect().bottom < document.querySelector('#dock').getBoundingClientRect().top),true,`last admin action before dock at ${width}px`);
   }
+  await page.setViewportSize({width:320,height:620});
+  await page.locator('[data-tm-add]').click();
+  const form = page.locator('form[data-tm-new]');
+  const select = form.getByLabel('Должность',{exact:true});
+  const custom = form.getByLabel('Название должности',{exact:true});
+  assert.equal(await select.inputValue(),'');
+  assert.equal(await custom.isVisible(),false);
+  await select.selectOption('__custom__');
+  await custom.fill('Специалист по зерну');
+  assert.equal(await custom.evaluate(el => el.getBoundingClientRect().right <= innerWidth),true);
+  await select.selectOption('Кассир');
+  assert.equal(await form.locator('[name="role"]').inputValue(),'barista');
+  await form.getByLabel('Имя',{exact:true}).fill('Сотрудник');
+  await form.getByRole('button',{name:'Добавить и пригласить'}).click();
+  await page.getByRole('heading',{name:'Приглашение: Анна'}).waitFor();
+  assert.equal(teamWrites[0].position,'Кассир');
+  assert.equal(teamWrites[0].role,'barista');
+  assert.equal('position_custom' in teamWrites[0],false);
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>{location.hash='/manage/42'});
+  const edit = page.locator('form[data-tm-profile]');
+  const editSelect = edit.getByLabel('Должность',{exact:true});
+  const editCustom = edit.getByLabel('Название должности',{exact:true});
+  assert.equal(await editSelect.inputValue(),'__custom__');
+  assert.equal(await editCustom.inputValue(),'Обжарщик в смене');
+  await editCustom.fill('Наладчик эспрессо-машин');
+  await edit.getByRole('button',{name:'Сохранить'}).click();
+  await page.waitForFunction(()=>document.querySelector('.profile')?.textContent.includes('Наладчик эспрессо-машин'));
+  assert.equal(teamWrites[1].position,'Наладчик эспрессо-машин');
+  assert.equal(teamWrites[1].role,'barista');
+  await editSelect.selectOption('');
+  await edit.getByRole('button',{name:'Сохранить'}).click();
+  await page.waitForFunction(()=>!document.querySelector('.profile')?.textContent.includes('Наладчик эспрессо-машин'));
+  assert.equal(teamWrites[2].position,'');
 });

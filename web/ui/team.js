@@ -29,11 +29,11 @@ export function createTeam(ui) {
   const pill = (status) => `<span class="pill ${STATUS[status][0]}">${STATUS[status][1]}</span>`;
   const title = (m) => m.name || (m.tg_id ? `ID ${m.tg_id}` : 'Без имени');
   const sub = (m) => [ROLE[m.role], m.position].filter(Boolean).map(esc).join(' · ');
-  function positionField(value = '') {
+  function positionField(value = '', context = 'profile') {
     const custom = Boolean(value && !POSITIONS.includes(value));
     const options = POSITIONS.map((title) => `<option value="${title}"${title === value ? ' selected' : ''}>${title}</option>`).join('');
     return `<div class="team-position">
-      <label>Должность<select name="position">
+      <label><span id="team-position-${context}">Должность</span><select name="position" aria-labelledby="team-position-${context}">
         <option value=""${!value ? ' selected' : ''}>Не указана</option>${options}
         <option value="${CUSTOM_POSITION}"${custom ? ' selected' : ''}>Своя должность</option>
       </select></label>
@@ -135,7 +135,7 @@ export function createTeam(ui) {
         <label>Имя<input name="name" maxlength="80" required autocomplete="off" /></label>
         <label>Роль<select name="role"><option value="barista">Бариста</option><option value="accountant">Бухгалтер</option><option value="owner">Владелец</option></select></label>
         <label>Telegram ID<input name="tg_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" autocomplete="off" placeholder="необязательно" /></label>
-        ${positionField()}
+        ${positionField('', 'invite')}
         <label>Телефон<input name="phone" maxlength="32" inputmode="tel" /></label>
         <p class="fine">С ID доступ получит только этот аккаунт (сотрудник узнаёт свой ID командой /help в боте). Без ID доступ получит тот, кто первым откроет ссылку-приглашение.</p>
         <button class="btn primary block">Добавить и пригласить</button>
