@@ -286,6 +286,9 @@ a.kv { color: inherit; text-decoration: none; align-items: center; }
 .form input, .form select, .form textarea { width: 100%; min-height: 48px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--bg-3); color: var(--text); font: inherit; font-size: 16px; }
 .form textarea { padding: 12px 14px; resize: vertical; }
 .form .fine { margin: 0; }
+.team-position { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.team-position label[hidden] { display: none; }
+.team-position :is(select, input) { min-width: 0; }
 .sheet-body { display: grid; gap: 12px; padding: 24px 18px 24px; }
 .sheet-body h2, .sheet-body p { margin: 0; }
 .invite { display: block; padding: 14px; border-radius: var(--r-sm); background: var(--bg-3); border: 1px solid var(--line); font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; user-select: all; }

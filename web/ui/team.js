@@ -3,6 +3,8 @@
 import { svg } from '/icons.js';
 
 const ROLE = { owner: 'Владелец', barista: 'Бариста', accountant: 'Бухгалтер' };
+const POSITIONS = ['Бариста', 'Старший бариста', 'Кассир', 'Управляющий', 'Бухгалтер'];
+const CUSTOM_POSITION = '__custom__';
 const STATUS = {
   active: ['ok', 'в команде'], new: ['info', 'ещё не заходил'], invited: ['warn', 'ждёт приглашения'], disabled: ['bad', 'отключён'],
 };
@@ -27,6 +29,19 @@ export function createTeam(ui) {
   const pill = (status) => `<span class="pill ${STATUS[status][0]}">${STATUS[status][1]}</span>`;
   const title = (m) => m.name || (m.tg_id ? `ID ${m.tg_id}` : 'Без имени');
   const sub = (m) => [ROLE[m.role], m.position].filter(Boolean).map(esc).join(' · ');
+  function positionField(value = '') {
+    const custom = Boolean(value && !POSITIONS.includes(value));
+    const options = POSITIONS.map((title) => `<option value="${title}"${title === value ? ' selected' : ''}>${title}</option>`).join('');
+    return `<div class="team-position">
+      <label>Должность<select name="position">
+        <option value=""${!value ? ' selected' : ''}>Не указана</option>${options}
+        <option value="${CUSTOM_POSITION}"${custom ? ' selected' : ''}>Своя должность</option>
+      </select></label>
+      <label data-tm-position-custom${custom ? '' : ' hidden'}>Название должности
+        <input name="position_custom" maxlength="60" value="${custom ? esc(value) : ''}" placeholder="Например, обжарщик" ${custom ? 'required' : 'disabled'} />
+      </label>
+    </div>`;
+  }
 
   // ---------- панели на «Управлении» ----------
   function teamPanel(list) {
@@ -96,7 +111,7 @@ export function createTeam(ui) {
       ${m.editable ? `<section class="panel"><h3 class="panel-t">${svg('settings', 18)} Анкета</h3>
         <form class="form" data-tm-profile>
           <label>Имя<input name="name" maxlength="80" value="${esc(m.name)}" /></label>
-          <label>Должность<input name="position" maxlength="60" value="${esc(m.position)}" placeholder="Старший бариста" /></label>
+          ${positionField(m.position)}
           <label>Телефон<input name="phone" maxlength="32" inputmode="tel" value="${esc(m.phone)}" /></label>
           <label>Роль<select name="role" ${m.fixed ? 'disabled' : ''}>${Object.entries(ROLE).filter(([k]) => k !== 'owner' || m.tg_id)
             .map(([k, l]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -120,7 +135,7 @@ export function createTeam(ui) {
         <label>Имя<input name="name" maxlength="80" required autocomplete="off" /></label>
         <label>Роль<select name="role"><option value="barista">Бариста</option><option value="accountant">Бухгалтер</option><option value="owner">Владелец</option></select></label>
         <label>Telegram ID<input name="tg_id" inputmode="numeric" pattern="[1-9][0-9]{0,15}" autocomplete="off" placeholder="необязательно" /></label>
-        <label>Должность<input name="position" maxlength="60" /></label>
+        ${positionField()}
         <label>Телефон<input name="phone" maxlength="32" inputmode="tel" /></label>
         <p class="fine">С ID доступ получит только этот аккаунт (сотрудник узнаёт свой ID командой /help в боте). Без ID доступ получит тот, кто первым откроет ссылку-приглашение.</p>
         <button class="btn primary block">Добавить и пригласить</button>
@@ -193,6 +208,16 @@ export function createTeam(ui) {
   });
 
   document.addEventListener('change', async (e) => {
+    const position = e.target.closest('select[name="position"]');
+    if (position?.form?.matches('[data-tm-new], [data-tm-profile]')) {
+      const own = position.value === CUSTOM_POSITION;
+      const input = position.form.elements.position_custom;
+      input.closest('[data-tm-position-custom]').hidden = !own;
+      input.disabled = !own;
+      input.required = own;
+      input.setCustomValidity('');
+      return;
+    }
     const input = e.target.closest('[data-tm-avatar]');
     const file = input?.files?.[0];
     if (!file) return;
@@ -204,11 +229,24 @@ export function createTeam(ui) {
     } catch (err) { fail(err); }
   });
 
+  document.addEventListener('input', (e) => {
+    if (e.target.matches('input[name="position_custom"]')) e.target.setCustomValidity('');
+  });
+
   document.addEventListener('submit', async (e) => {
     const form = e.target;
     if (!form.matches('[data-tm-new], [data-tm-profile]')) return;
     e.preventDefault();
     const fields = Object.fromEntries(new FormData(form));
+    if (fields.position === CUSTOM_POSITION) {
+      fields.position = form.elements.position_custom.value.trim();
+      if (!fields.position) {
+        form.elements.position_custom.setCustomValidity('Введите название должности');
+        form.elements.position_custom.reportValidity();
+        return;
+      }
+    }
+    delete fields.position_custom;
     const button = form.querySelector('button');
     button.disabled = true;
     try {
