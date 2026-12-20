@@ -18,6 +18,13 @@ export function money(v, fiat) {
   return `${Math.round(v).toLocaleString('ru-RU')} ${sym}`;
 }
 
+// The /start message: the animation, caption and launch button stay together.
+const START_CLIP = fileURLToPath(new URL('../web/assets/zecbrew-start-v12.mp4', import.meta.url));
+const INTRO = '<b>Кофейня ZecBrew</b>\n\n'
+  + 'Выбери кофе и выставь счёт. Попробуй внести половину: касса покажет, '
+  + 'сколько осталось, и соберёт обе части оплаты в один чек.\n\n'
+  + 'Деньги не списываются.';
+
 /**
  * Нативный режим кассы прямо в чате: инлайн-клавиатура с меню, корзина, QR-счёт.
  * Плюс кнопка, открывающая Mini App (полноценный интерфейс).
@@ -35,9 +42,15 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   const canWebApp = !config.devAuth && config.publicUrl.startsWith('https://');
   const unit = config.zcash.network === 'test' ? 'TAZ' : 'ZEC';
   const mode = unit === 'TAZ' ? 'Zcash Testnet · только TAZ, не отправляйте ZEC.' : 'Zcash Mainnet · реальные ZEC.';
+  // With MINI_APP_URL every button opens one stable address (Telegram Serverless) that
+  // forwards to the till, so buttons in old messages keep working after a restart.
+  const tillUrl = billId => config.miniAppUrl
+    ? `${config.miniAppUrl}/${billId ? `?bill=${billId}` : ''}`
+    : `${config.publicUrl}/app${billId ? `#/bill/${billId}` : ''}`;
   // A guest must never receive the countertop capability, even if guest links are unavailable.
   const guestUrl = () => canWebApp && guestToken
-    ? `${config.publicUrl}/customer?t=${encodeURIComponent(guestToken(cafe))}&mode=order` : null;
+    ? `${config.miniAppUrl ? `${config.miniAppUrl}/` : `${config.publicUrl}/customer`}?t=${encodeURIComponent(guestToken(cafe))}&mode=order`
+    : null;
   const fiat = config.fiat;
 
   const activeCart = async (ctx, next) => {
@@ -51,7 +64,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   };
 
   const appKeyboard = () =>
-    canWebApp ? new InlineKeyboard().webApp('Открыть кассу', `${config.publicUrl}/app`) : undefined;
+    canWebApp ? new InlineKeyboard().webApp('Открыть кассу', tillUrl()) : undefined;
   const guestKeyboard = url => new InlineKeyboard().webApp('Заказать кофе', url)
     .row().url('Открыть в браузере', url);
   const guestFlow = 'Выберите напиток и получите счёт. Перевод подтверждается в вашем кошельке, а статус обновится в заказе.';
@@ -84,15 +97,32 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   bot.command('start', async (ctx) => {
     const role = cafe.roleOf(ctx.from.id);
-    const url = role ? (canWebApp ? `${config.publicUrl}/app` : null) : guestUrl();
-    const text = role ? 'Открыть кассу' : 'Заказать кофе';
+    const url = role ? (canWebApp ? tillUrl() : null) : guestUrl();
     if (url) {
       // A shared menu button would send guests to the staff login. /start also renews a rotated link.
       await ctx.api.setChatMenuButton({
-        chat_id: ctx.chat.id, menu_button: { type: 'web_app', text, web_app: { url } },
+        chat_id: ctx.chat.id,
+        menu_button: { type: 'web_app', text: role ? 'Открыть кассу' : 'Заказать кофе', web_app: { url } },
       }).catch(() => {});
+      const options = {
+        parse_mode: 'HTML', reply_markup: new InlineKeyboard().webApp('Открыть кофейню', url),
+      };
+      try {
+        await ctx.replyWithAnimation(new InputFile(START_CLIP), { ...options, caption: INTRO });
+      } catch (e) {
+        // Resending as text won't get past a block or a rate limit.
+        if (e?.error_code === 403 || e?.error_code === 429) throw e;
+        await ctx.reply(INTRO, options);
+      }
+      return;
     }
+    await ctx.reply(INTRO, { parse_mode: 'HTML' });
+  });
+
+  bot.command('help', async (ctx) => {
+    const role = cafe.roleOf(ctx.from.id);
     if (!role) {
+      const url = guestUrl();
       return ctx.reply(
         `☕ <b>${html(config.cafeName)}</b>\n${mode}\n\n`
           + (url ? guestFlow : 'Попросите у баристы QR на столике.')
@@ -180,7 +210,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   function invoiceKeyboard(order) {
     if (!activeInvoice(order)) return { inline_keyboard: [] };
     const kb = new InlineKeyboard().text('Отменить', `cancel:${order.id}`);
-    if (canWebApp) kb.row().webApp('Проверить в кассе', `${config.publicUrl}/app#/bill/${order.id}`);
+    if (canWebApp) kb.row().webApp('Проверить в кассе', tillUrl(order.id));
     return kb;
   }
   async function invoiceImage(order) {
@@ -357,7 +387,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     const displayUrl = `${config.publicUrl}/customer?t=${t}`;
     const png = await QRCode.toBuffer(orderUrl, { margin: 2, width: 720, errorCorrectionLevel: 'M' });
     const kb = new InlineKeyboard();
-    kb.url('🖥 Экран у кассы', displayUrl).row().webApp('📱 Самозаказ', orderUrl);
+    kb.webApp('🖥 Экран у кассы', displayUrl).row().webApp('📱 Самозаказ', orderUrl);
     await ctx.replyWithPhoto(new InputFile(png, 'zecbrew-table.png'), {
       caption: `<b>QR на столик</b>: гость выбирает напиток и получает счёт. ${mode}\n\n`
         + `Экран у кассы (откройте на планшете или втором мониторе):\n<code>${html(displayUrl)}</code>\n\n`

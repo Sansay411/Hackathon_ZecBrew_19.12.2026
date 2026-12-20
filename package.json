@@ -16,7 +16,8 @@
     "testnet": "node --env-file=env.testnet scripts/zcash-check.mjs --testnet --start",
     "testnet:init": "node --env-file=env.testnet scripts/wallet-init.mjs --testnet",
     "testnet:check": "node --env-file=env.testnet scripts/zcash-check.mjs --testnet",
-    "testnet:network": "node scripts/zcash-check.mjs --networkOnly"
+    "testnet:network": "node scripts/zcash-check.mjs --networkOnly",
+    "telegram": "node --env-file=env.testnet --env-file-if-exists=env.telegram scripts/telegram.mjs"
   },
   "dependencies": {
     "express": "^5.1.0",

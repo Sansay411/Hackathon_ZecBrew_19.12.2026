@@ -60,8 +60,10 @@ test('grammY guards private staff commands and does not send viewing keys or unm
   await update(101, '/start', null, 'group');
   assert.equal(last('sendMessage'), undefined);
   await update(101, '/start');
+  assert.match(last('sendAnimation').data.caption, /Кофейня ZecBrew/);
+  assert.equal(last('sendAnimation').data.reply_markup.inline_keyboard[0][0].web_app.url, 'https://cafe.example/app');
+  await update(101, '/help');
   assert.match(last('sendMessage').data.text, /A &amp; &lt;B&gt;/);
-  assert.equal(last('sendMessage').data.reply_markup.inline_keyboard[0][0].web_app.url, 'https://cafe.example/app');
   await update(101, '/staff');
   assert.match(last('sendMessage').data.text, /Tea &amp; &lt;Co&gt;/);
   await update(102, '/key');
@@ -72,15 +74,17 @@ test('grammY guards private staff commands and does not send viewing keys or unm
   assert.match(last('sendMessage').data.text, /Недостаточно прав/);
   cafe.emit('unmatched', { memo: 'private-note', txid: 'private-tx' });
   await new Promise(resolve => setImmediate(resolve));
-  assert.doesNotMatch(JSON.stringify(calls), /private-note|private-tx/);
+  assert.doesNotMatch(JSON.stringify(calls.map(c => ({ ...c.data, animation: undefined }))), /private-note|private-tx/);
   assert.doesNotMatch(readFileSync(new URL('../web/ui/app.js', import.meta.url), 'utf8'), /viewing-key|ufvk/i);
 });
 
 test('grammY guest /start and staff /screen point to self-order, never the display secret', async t => {
   const { cafe, last, update } = fixture(t, { zcash: { network: 'test', provider: 'devtool' } });
   await update(104, '/start');
+  const welcome = last('sendAnimation').data;
+  const guest = new URL(welcome.reply_markup.inline_keyboard[0][0].web_app.url);
+  await update(104, '/help');
   const message = last('sendMessage').data;
-  const guest = new URL(message.reply_markup.inline_keyboard[0][0].web_app.url);
   assert.match(message.text, /Testnet.*TAZ/);
   assert.equal(guest.origin + guest.pathname, 'https://cafe.example/customer');
   assert.equal(guest.searchParams.get('mode'), 'order');
@@ -94,8 +98,8 @@ test('grammY guest /start and staff /screen point to self-order, never the displ
   const [[display], [self]] = screen.reply_markup.inline_keyboard;
   assert.equal(screen.protect_content, true);
   assert.equal(self.web_app.url, guest.href);
-  assert.equal(new URL(display.url).searchParams.get('t'), screens.displayToken(cafe));
-  assert.doesNotMatch(JSON.stringify(message), new RegExp(screens.displayToken(cafe)));
+  assert.equal(new URL(display.web_app.url).searchParams.get('t'), screens.displayToken(cafe));
+  assert.doesNotMatch(JSON.stringify([{ ...welcome, animation: undefined }, message]), new RegExp(screens.displayToken(cafe)));
   await update(102, '/start');
   assert.equal(last('setChatMenuButton').data.menu_button.web_app.url, 'https://cafe.example/app');
   const old = guest.searchParams.get('t');
@@ -130,12 +134,12 @@ test('Telegram guest launch reaches the shared devtool ledger and reads only its
   const local = 'http://127.0.0.1:' + server.address().port;
 
   await update(104, '/start');
-  const keyboard = last('sendMessage').data.reply_markup.inline_keyboard;
+  const keyboard = last('sendAnimation').data.reply_markup.inline_keyboard;
   const launch = new URL(keyboard[0][0].web_app.url);
   const token = launch.searchParams.get('t');
   assert.equal(launch.origin, 'https://cafe.example');
   assert.equal(launch.searchParams.get('mode'), 'order');
-  assert.equal(keyboard[1][0].url, launch.href);
+  assert.equal(keyboard.length, 1);
   assert.notEqual(token, screens.displayToken(cafe));
   // Exercise exactly the launched path and API but replace only the origin for this offline run.
   const page = await fetch(local + launch.pathname + launch.search);
@@ -204,6 +208,21 @@ test('Telegram guest launch reaches the shared devtool ledger and reads only its
   assert.equal(report.payments[0].txid, txid);
   assert.equal(report.payments[0].code, a.code);
   assert.equal(report.summary.orders, 1);
+});
+
+test('with MINI_APP_URL every till and guest button opens the one stable Mini App address', async t => {
+  const { cafe, last, update } = fixture(t, { miniAppUrl: 'https://app1.example' });
+  await update(101, '/start');
+  assert.equal(last('sendAnimation').data.reply_markup.inline_keyboard[0][0].web_app.url, 'https://app1.example/');
+  assert.equal(last('setChatMenuButton').data.menu_button.web_app.url, 'https://app1.example/');
+  await update(104, '/start');
+  const guest = new URL(last('sendAnimation').data.reply_markup.inline_keyboard[0][0].web_app.url);
+  assert.equal(guest.origin, 'https://app1.example');
+  assert.equal(guest.searchParams.get('t'), screens.selfServiceToken(cafe));
+  // The countertop secret stays on the till's own address.
+  await update(101, '/screen');
+  const [[display]] = last('sendPhoto').data.reply_markup.inline_keyboard;
+  assert.equal(new URL(display.web_app.url).origin, 'https://cafe.example');
 });
 
 test('grammY does not ship local-only or dev-auth links into Telegram', async t => {

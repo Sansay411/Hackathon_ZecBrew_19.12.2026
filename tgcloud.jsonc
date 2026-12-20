@@ -1,0 +1,14 @@
+{
+  // The Mini App address that every bot button opens. It forwards to the running till.
+  "static": {
+    "source": "tg-app",
+    "headers": [{
+      "path": "/*",
+      "set": {
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      }
+    }]
+  }
+}

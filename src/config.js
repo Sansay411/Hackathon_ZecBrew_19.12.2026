@@ -7,6 +7,7 @@ export const config = {
   botToken: env.BOT_TOKEN || '',
   port,
   publicUrl: (env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/$/, ''),
+  miniAppUrl: (env.MINI_APP_URL || '').replace(/\/$/, ''),
   ownerIds: list(env.OWNER_TG_IDS).map((id) => /^[1-9]\d*$/.test(id) ? Number(id) : NaN),
   devAuth: env.DEV_AUTH === '1',
   dbPath: env.DB_PATH || './data/zecbrew.db',
@@ -59,6 +60,7 @@ export function unsafeConfigError(c = config) {
   if (c.devAuth && (c.botToken || !isLocal(c.publicUrl) || c.zcash?.network === 'main')) {
     return 'DEV_AUTH=1 допустим только локально, в testnet, без BOT_TOKEN. Для Telegram задайте DEV_AUTH=0.';
   }
+  if (c.miniAppUrl && !validPublicUrl(c.miniAppUrl)) return 'MINI_APP_URL должен использовать HTTPS без учётных данных.';
   if (!isLocal(c.publicUrl) && !validPublicUrl(c.publicUrl)) return 'Внешний PUBLIC_URL должен использовать HTTPS без учётных данных.';
   if (c.ownerIds && !c.ownerIds.every(positive)) return 'OWNER_TG_IDS: нужны положительные целые Telegram ID.';
   if (c.port != null && (!positive(c.port) || c.port > 65535)) return 'PORT: ожидается 1–65535.';

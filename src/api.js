@@ -4,7 +4,7 @@ import { qrArt } from './qr-art.js';
 import { authMiddleware, devStaff, requireRole } from './auth.js';
 import { HttpError } from './errors.js';
 import { formatZec } from './zcash/zip321.js';
-import { mountDisplayStaff } from './display.js';
+import { mountDisplayStaff, selfServiceToken } from './display.js';
 
 // Both the Telegram API and the QR endpoints return private, short-lived data.
 export function privateResponse(_req, res, next) {
@@ -115,6 +115,8 @@ export function createApi({ cafe, config, watcher, rates }) {
     res.json({
       user: { id: req.user.id, first_name: req.user.first_name, username: req.user.username },
       role: req.role,
+      order_path: !req.role && !config.devAuth
+        ? `/customer?t=${selfServiceToken(cafe)}&mode=order` : undefined,
       cafe: {
         name: config.cafeName,
         fiat: config.fiat,

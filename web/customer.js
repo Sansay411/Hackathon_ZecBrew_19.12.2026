@@ -1,5 +1,6 @@
 // Guest and countertop views use public endpoints only. Never bootstrap a staff session.
 import { iconHtml, iconName, ui3d, svg, initTelegram } from '/icons.js';
+import { matchTelegramChrome } from '/ui/chrome.js';
 import { configureFullscreen } from '/fullscreen.js';
 import { countUp, bump, fly, assembleQR, chime, printReceipt } from '/ui/motion.js';
 
@@ -84,9 +85,7 @@ initTelegram().then(webApp => {
   }
   tg.BackButton?.onClick?.(() => { if (step === 'cart' && !busy) renderMenu(); });
   syncTelegram();
-  for (const setter of ['setHeaderColor', 'setBackgroundColor', 'setBottomBarColor']) {
-    try { tg[setter]?.('#0b0a08'); } catch { /* version-specific */ }
-  }
+  matchTelegramChrome(tg, 'guest');
 }).catch(() => {});
 
 async function api(path, body) {

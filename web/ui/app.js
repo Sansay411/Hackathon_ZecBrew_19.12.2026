@@ -2,6 +2,7 @@
 // No build step, no framework. Every «paid» state shown here comes from the
 // server, which only marks an order paid after decrypting a real Zcash note.
 import { svg, iconName, initTelegram } from '/icons.js';
+import { matchTelegramChrome } from '/ui/chrome.js';
 import { configureFullscreen } from '/fullscreen.js';
 import { readCartDraft, writeCartDraft } from '/draft.js';
 import { renderReconciliation } from '/reconciliation.js';
@@ -12,9 +13,7 @@ const inTg = Boolean(tg?.initData);
 if (tg) {
   tg.ready();
   tg.expand();
-  if (tg.isVersionAtLeast?.('6.1')) tg.setBackgroundColor?.('#0f0c07');
-  if (tg.isVersionAtLeast?.('6.9')) tg.setHeaderColor?.('#0f0c07');
-  if (tg.isVersionAtLeast?.('7.10')) tg.setBottomBarColor?.('#0f0c07');
+  matchTelegramChrome(tg, 'till');
   if (tg.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes?.();
   tg.MainButton?.hide();
   if (inTg) configureFullscreen(tg);
@@ -166,7 +165,7 @@ async function loadRate() {
 
 // ---------- routing ----------
 function route() {
-  const [, tab = '', id = ''] = location.hash.split('/');
+  const [, tab = '', id = ''] = location.hash.split('?')[0].split('/');
   return { tab, id: Number(id) || null };
 }
 function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
@@ -853,6 +852,7 @@ async function boot() {
   }
   state.role = state.me.role;
   state.fiat = state.me.cafe.fiat;
+  if (!state.role && state.me.order_path) return location.replace(state.me.order_path + location.hash);
   if (!state.role) {
     view(`<section class="empty"><div class="empty-ico">${svg('users', 30)}</div><h2>Нет доступа к кассе</h2>
       <p>Попросите владельца добавить ваш Telegram ID: <b class="mono">${esc(state.me.user.id)}</b></p></section>`, 'auth');

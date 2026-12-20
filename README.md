@@ -16,7 +16,7 @@ Made during the event (19 Dec, from 11:00 Astana):
 - `2f870ec`: snapshot of local work done on the morning of 19 Dec (files modified 10:30–12:43 Astana): readiness gate that hides the QR until the view-only wallet has scanned to the tip, light guest-screen redesign, new fonts and re-rendered 3D assets, docs. `72ce6b6` only normalizes line endings.
 - Removal of every payment simulation: no `/simulate` routes, no mock provider in the running server, no Telegram Serverless demo.
 - New dark till / Mini App with tabs Меню, Счёт, Заказы, Zcash, Выручка, Управление and a public site.
-- 20 Dec: studio layout for the till and guest screens (product photos, order and invoice as a receipt that prints out of a slot, a new payment confirmation), the invoice QR drawn in the café's own style from the same ZIP-321 URI (`src/qr-art.js`), an owner/barista Telegram launcher (`scripts/telegram-demo.ps1`) and documentation updates.
+- 20 Dec: studio layout for the till and guest screens (product photos, order and invoice as a receipt that prints out of a slot, a new payment confirmation), the invoice QR drawn in the café's own style from the same ZIP-321 URI (`src/qr-art.js`), a Telegram launcher (`npm run telegram`), the `/start` greeting with its animation, a stable Mini App address on Telegram Serverless that forwards to the till, Telegram header and bottom-bar colors that follow the screen, and documentation updates.
 
 ## Description
 
@@ -73,9 +73,15 @@ After settlement, open a second clean terminal in the project directory and run 
 
 **Optional Telegram integration.** This is a persistent Node service; use a bot token that belongs only to this service.
 
+To try it from your own computer: put `BOT_TOKEN` and `OWNER_TG_IDS` in a git-ignored `env.telegram` file next to `env.testnet` (so the local till keeps working without them), stop the local till and run `npm run telegram`. It opens a temporary `cloudflared` tunnel, sets `DEV_AUTH=0` and a separate database, and starts the till with the bot.
+
+If `env.telegram` also has `ZECBREW_TGCLOUD_TOKEN` (the bot's Telegram Serverless token), the launcher deploys `tg-app/` with it. That folder holds no till and no payment logic: it is a small page at the bot's stable `https://app<bot id>.tgcloud.ai/` address that forwards the Mini App to the running tunnel. All till and guest buttons use that address, so they keep working after a restart (the counter-display button opens the tunnel address directly, to keep its secret off the forwarder).
+
+For a lasting deployment:
+
 1. On a persistent Node host, serve the Mini App and its API at the same public HTTPS origin (set `PUBLIC_URL` to the origin, with no path). Terminate TLS at the host or reverse proxy, and keep the raw Node port private. Configure a separate bot's `BOT_TOKEN`, `OWNER_TG_IDS` and `DEV_AUTH=0` privately. Do not expose local role switching. Use a distinct `DB_PATH` for each authentication mode, provider and network.
 2. For TAZ, configure a view-only wallet and run the testnet preflight and launcher above on that host (`PAYMENT_PROVIDER=devtool`, `ZCASH_NETWORK=test`). Only the buyer's separate wallet signs and sends. The bot's menu button opens `PUBLIC_URL/app` for staff.
-3. In a private chat with the Node bot, `/start` opens the guest or staff flow. `/order` gets the current self-order link and includes a browser fallback. Staff `/screen` provides the table QR and a separate private counter display. Share only the table QR with customers. A wallet link may need to be copied out of Telegram or scanned from a second screen. Use the current QR in the Mini App; an older chat photo can keep showing an outdated invoice.
+3. In a private chat with the Node bot, `/start` sends the café greeting with an «Открыть кофейню» button for the guest or staff flow; `/help` lists the commands. `/order` gets the current self-order link and includes a browser fallback. Staff `/screen` provides the table QR and a separate private counter display. Share only the table QR with customers. A wallet link may need to be copied out of Telegram or scanned from a second screen. Use the current QR in the Mini App; an older chat photo can keep showing an outdated invoice.
 4. Upgrading from an older shared-token build? The owner should select **Сменить ссылки** once and reprint the table QR.
 
 ## Testing
