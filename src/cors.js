@@ -6,7 +6,7 @@ export function miniAppCors(origin) {
     if (req.headers.origin !== origin) return next();
     res.set({
       'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Headers': 'authorization, content-type, x-display-token, x-order-key',
+      'Access-Control-Allow-Headers': 'authorization, content-type, idempotency-key, x-display-token, x-order-key',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE',
       'Access-Control-Max-Age': '600',
     });

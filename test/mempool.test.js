@@ -38,7 +38,7 @@ test('a mempool payment shows at once and counts only after a block', async (t) 
   const db = openDb();
   t.after(() => db.close());
   const config = { cafeName: 'Test', fiat: 'kzt', orderTtlMin: 15, ownerIds: [], zcash: { network: 'test', provider: 'devtool', ufvk: 'uviewtest1fixture', minConf: 1 } };
-  const cafe = new CafeService({ db, config, rates: { get: async () => ({ rate: 100_000, source: 'fixed' }) }, allocator: { async next() { return address; } } });
+  const cafe = new CafeService({ db, config, rates: { get: async () => ({ rate: 100_000, source: 'fixed' }) }, allocator: { async next() { return address; } }, paymentReady: () => watcher.readyForPayment() });
   let walletNotes = [];
   let sightings = [];
   const provider = {

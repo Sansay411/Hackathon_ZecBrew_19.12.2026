@@ -2,17 +2,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { assertLedgerScope } from '../src/db.js';
+import { telegramLedger } from './telegram-runtime.mjs';
 import { config, unsafeConfigError } from '../src/config.js';
 import { LightwalletdClient, txidToBytes } from '../src/zcash/lightwalletd.js';
-import { assertChain, readWalletState, requireDevtool, runDevtool, verifyPaidOutput, walletAddress, walletScanReady } from '../src/zcash/devtool.js';
+import { assertChain, readWalletState, requireDevtool, runDevtool, verifyPaidOutput, walletAddress, walletScanReady, walletTipFresh } from '../src/zcash/devtool.js';
 import { RpcProvider } from '../src/zcash/watcher.js';
 
-async function preflight({ tx, testnet, networkOnly }) {
+async function preflight({ tx, testnet, networkOnly, telegram }) {
   const z = config.zcash;
   if (tx !== undefined) txidToBytes(tx);
   if (!testnet && !networkOnly && z.provider === 'rpc') {
     if (tx !== undefined) throw new Error('Сверка --tx доступна для devtool');
-    const rpc = new RpcProvider({ url: z.rpcUrl, user: z.rpcUser, password: z.rpcPassword, address: z.address });
+    const rpc = new RpcProvider({ network: z.network, url: z.rpcUrl, user: z.rpcUser, password: z.rpcPassword, address: z.address });
     const info = await rpc.call('getblockchaininfo').catch(() => { throw new Error('Узел RPC недоступен'); });
     if (info.chain !== z.network || info.initial_block_download_complete === false) throw new Error('Проверьте сеть и синхронизацию узла RPC');
     await rpc.received().catch(() => { throw new Error('Не удалось проверить входящие RPC'); });
@@ -30,13 +32,16 @@ async function preflight({ tx, testnet, networkOnly }) {
     if (!fs.existsSync(file)) throw new Error('Нет view-only кошелька: npm run ' + (testnet ? 'testnet:init' : 'wallet:init'));
     z.address = walletAddress(z);
     await runDevtool(z.devtoolBin, ['wallet', '-w', z.walletDir, 'find-account', z.address], { timeoutMs: 15_000 });
-    const { height, complete, notes } = readWalletState(file, z.ufvk);
-    const ready = complete && walletScanReady(tip, height);
+    const { height, complete, notes, blockTime } = readWalletState(file, z.ufvk);
+    const ready = complete && walletScanReady(tip, height) && walletTipFresh(blockTime, z.network);
     console.log(`Локальный view-only аккаунт и адрес проверены. Последний блок: ${height ?? 'нет'}.`);
     if (tx !== undefined) {
       if (!ready) throw new Error('Дождитесь актуальной синхронизации кошелька перед сверкой платежа.');
+      const ledger = telegram ? telegramLedger(process.env) : config.dbPath;
+      const scope = [telegram || !config.devAuth ? 'telegram' : 'local', z.network, z.provider].join(':');
+      assertLedgerScope(ledger, scope);
       const mined = await lwd.getTransaction(tx);
-      verifyPaidOutput(config.dbPath, tx.toLowerCase(), mined, notes, tip, z.minConf, z.network);
+      verifyPaidOutput(ledger, tx.toLowerCase(), mined, notes, tip, z.minConf, z.network, z.toleranceZat);
       console.log(`Оплачено: блок ${mined.height}, подтверждений в сети: ${tip - mined.height + 1}. Адрес, выход и сумма совпали.`);
     }
     if (!ready) {
@@ -47,9 +52,9 @@ async function preflight({ tx, testnet, networkOnly }) {
 
 try {
   const { values } = parseArgs({ options: {
-    tx: { type: 'string' }, start: { type: 'boolean' }, testnet: { type: 'boolean' }, networkOnly: { type: 'boolean' },
+    telegram: { type: 'boolean' }, tx: { type: 'string' }, start: { type: 'boolean' }, testnet: { type: 'boolean' }, networkOnly: { type: 'boolean' },
   } });
-  if ((values.start && (!values.testnet || values.tx !== undefined)) ||
+  if ((values.telegram && (!values.testnet || values.start || values.networkOnly)) || (values.start && (!values.testnet || values.tx !== undefined)) ||
       (values.networkOnly && (values.start || values.testnet || values.tx !== undefined))) throw new Error('Несовместимые параметры');
   await preflight(values);
   if (values.start) {

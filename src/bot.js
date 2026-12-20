@@ -3,8 +3,10 @@ import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
 import { formatZec } from './zcash/zip321.js';
 import * as screens from './display.js';
+import { guestMode, isBlocked, seeGuest } from './services/guests.js';
+import { acceptInvite, touchStaff, updateMember } from './services/team.js';
 
-const startOfDay = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
+import { shopPeriodStart } from './services/orders.js';
 
 const html = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const itemText = i => html(`${i.emoji || ''} ${i.name}`.trim());
@@ -13,17 +15,31 @@ const safeError = e => [400, 404, 409, 429].includes(e?.status)
 
 const ROLE_NAME = { owner: 'владелец', barista: 'бариста', accountant: 'бухгалтер' };
 
+// В меню команд каждый видит только то, что ему доступно.
+const command = (name, description) => ({ command: name, description });
+const GUEST_COMMANDS = [command('start', 'Открыть кофейню'), command('order', 'Заказать кофе'), command('help', 'Помощь и мой ID')];
+const STAFF_COMMANDS = {
+  barista: [command('new', 'Новый заказ'), command('orders', 'Заказы смены'), command('screen', 'Экран гостя и QR')],
+  accountant: [command('report', 'Выручка'), command('orders', 'Последние заказы')],
+  owner: [command('new', 'Новый заказ'), command('orders', 'Последние заказы'), command('report', 'Выручка'),
+    command('screen', 'Экран гостя и QR'), command('staff', 'Сотрудники')],
+};
+const INVITE_ERROR = {
+  invalid: 'Приглашение не действует: оно уже использовано, отменено или прошло 48 часов. Попросите владельца прислать новое.',
+  other_id: 'Это приглашение выписано на другой Telegram-аккаунт.',
+  already: 'Вы уже в команде. Отправьте /start без ссылки.',
+};
+
 export function money(v, fiat) {
   const sym = { kzt: '₸', usd: '$', rub: '₽', eur: '€' }[fiat] || fiat.toUpperCase();
-  return `${Math.round(v).toLocaleString('ru-RU')} ${sym}`;
+  return `${Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ${sym}`;
 }
 
 // The /start message: the animation, caption and launch button stay together.
 const START_CLIP = fileURLToPath(new URL('../web/assets/zecbrew-start-v12.mp4', import.meta.url));
-const INTRO = '<b>Кофейня ZecBrew</b>\n\n'
-  + 'Выбери кофе и выставь счёт. Попробуй внести половину: касса покажет, '
-  + 'сколько осталось, и соберёт обе части оплаты в один чек.\n\n'
-  + 'Деньги не списываются.';
+export const botIntro = network => '<b>Кофейня ZecBrew</b>\n\n'
+  + 'Выбери кофе и проверь счёт. Перевод отправляешь ты в своём кошельке.\n\n'
+  + (network === 'test' ? 'Zcash Testnet: только тестовые TAZ. Не отправляй настоящие ZEC.' : 'Zcash Mainnet: переводятся настоящие ZEC. Проверь сумму и адрес перед отправкой.');
 
 /**
  * Нативный режим кассы прямо в чате: инлайн-клавиатура с меню, корзина, QR-счёт.
@@ -33,6 +49,8 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   guestToken = screens.selfServiceToken }) {
   bot.use((ctx, next) => ctx.chat?.type === 'private' && ctx.from && !ctx.from.is_bot
     && ctx.from.id === ctx.chat.id ? next() : undefined);
+  const INTRO = botIntro(config.zcash.network);
+  const startOfDay = () => shopPeriodStart(1, new Date(), config.shopTimeZone || 'Asia/Almaty');
   const activeOrder = (id, userId) => {
     if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return null;
     const o = cafe.getOrder(Number(id));
@@ -95,8 +113,60 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
     return ctx.reply('Недостаточно прав для этой команды.');
   };
 
+  // Почему гостю сейчас нельзя заказывать самому (или null).
+  const guestRefusal = (userId, payload = '') => {
+    const mode = guestMode(cafe);
+    if (isBlocked(cafe, userId)) return 'Заказы с этого аккаунта отключены. Подойдите к баристе.';
+    if (mode === 'closed') return 'Самозаказ сейчас выключен. Закажите у баристы.';
+    if (mode === 'table' && payload !== `table_${screens.tableCode(cafe)}`) return 'Чтобы заказать, отсканируйте QR на столике в кофейне.';
+    return null;
+  };
+  const setCommands = (chatId, role) => (role
+    ? bot.api.setMyCommands([...STAFF_COMMANDS[role], command('help', 'Помощь')], { scope: { type: 'chat', chat_id: chatId } })
+    : bot.api.deleteMyCommands({ scope: { type: 'chat', chat_id: chatId } })).catch(() => {});
+  const ownerChats = () => [...new Set([...config.ownerIds, ...cafe.listStaff().filter(s => s.role === 'owner').map(s => s.tg_id)])];
+
+  // Сотрудник открыл ссылку-приглашение: привязываем аккаунт и сообщаем владельцу, кто именно.
+  async function join(ctx, code) {
+    const { member, error } = acceptInvite(cafe, code, ctx.from);
+    if (error) return ctx.reply(INVITE_ERROR[error]);
+    await setCommands(ctx.chat.id, member.role);
+    if (canWebApp) {
+      await ctx.api.setChatMenuButton({ chat_id: ctx.chat.id, menu_button: { type: 'web_app', text: 'Открыть кассу', web_app: { url: tillUrl() } } })
+        .catch(() => {});
+    }
+    await ctx.reply(`Добро пожаловать в <b>${html(config.cafeName)}</b>, ${html(member.name)}!\nВаша роль: <b>${ROLE_NAME[member.role]}</b>.`,
+      { parse_mode: 'HTML', reply_markup: appKeyboard() });
+    const who = `${html(member.name)}${ctx.from.username ? ` (@${html(ctx.from.username)})` : ''}, ID <code>${ctx.from.id}</code>`;
+    for (const id of ownerChats()) {
+      await bot.api.sendMessage(id, `👤 Приглашение принято: ${who}. Роль: ${ROLE_NAME[member.role]}.`,
+        { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text('Это не тот человек — отключить', `team_off:${member.id}`) })
+        .catch(() => {});
+    }
+  }
+
+  bot.callbackQuery(/^team_off:(\d+)$/, roleGuard(['owner']), async (ctx) => {
+    try {
+      updateMember(cafe, Number(ctx.match[1]), { active: false }, { actorId: ctx.from.id });
+      await ctx.answerCallbackQuery({ text: 'Доступ отключён' });
+      await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    } catch (e) {
+      await ctx.answerCallbackQuery({ text: safeError(e), show_alert: true });
+    }
+  });
+
   bot.command('start', async (ctx) => {
+    const payload = typeof ctx.match === 'string' ? ctx.match.trim() : '';
+    if (payload.startsWith('inv_')) return join(ctx, payload);
     const role = cafe.roleOf(ctx.from.id);
+    if (role) touchStaff(cafe, ctx.from);
+    else seeGuest(cafe, ctx.from);
+    await setCommands(ctx.chat.id, role);
+    const refusal = role ? null : guestRefusal(ctx.from.id, payload);
+    if (refusal) {
+      return ctx.reply(`<b>${html(config.cafeName)}</b>\n${refusal}\n\nСотрудникам: попросите у владельца приглашение. `
+        + `Ваш Telegram ID <code>${ctx.from.id}</code>.`, { parse_mode: 'HTML' });
+    }
     const url = role ? (canWebApp ? tillUrl() : null) : guestUrl();
     if (url) {
       // A shared menu button would send guests to the staff login. /start also renews a rotated link.
@@ -122,7 +192,7 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   bot.command('help', async (ctx) => {
     const role = cafe.roleOf(ctx.from.id);
     if (!role) {
-      const url = guestUrl();
+      const url = guestRefusal(ctx.from.id) ? null : guestUrl();
       return ctx.reply(
         `☕ <b>${html(config.cafeName)}</b>\n${mode}\n\n`
           + (url ? guestFlow : 'Попросите у баристы QR на столике.')
@@ -143,6 +213,8 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   // Always issue the current URL; saved buttons may contain a rotated table token.
   bot.command('order', async ctx => {
+    const refusal = cafe.roleOf(ctx.from.id) ? null : guestRefusal(ctx.from.id);
+    if (refusal) return ctx.reply(refusal);
     const url = guestUrl();
     if (!url) return ctx.reply('Попросите у баристы QR на столике.');
     return ctx.reply(`${mode}\n\n${guestFlow}`, { reply_markup: guestKeyboard(url) });
@@ -357,10 +429,8 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
   bot.command('report', roleGuard(['owner', 'accountant']), async (ctx) => {
     const days = ctx.match ? Number(ctx.match) : 1;
     if (!Number.isInteger(days) || days < 1 || days > 366) return ctx.reply('Укажите период в днях: от 1 до 366.');
-    const from = new Date();
-    from.setHours(0, 0, 0, 0);
-    from.setDate(from.getDate() - (days - 1));
-    const rep = cafe.report({ from: from.toISOString() });
+    const from = shopPeriodStart(days, new Date(), config.shopTimeZone || 'Asia/Almaty');
+    const rep = cafe.report({ from });
     const top = rep.byItem.slice(0, 5).map((i) => `${itemText(i)}: ${i.qty} шт · ${money(i.fiat, fiat)}`);
     await ctx.reply(
       [
@@ -434,16 +504,6 @@ export function createBot({ cafe, config, watcher, log = console, bot = new Bot(
 
   bot.catch(() => log.error('[bot] Не удалось обработать обновление Telegram'));
 
-  bot.api
-    .setMyCommands([
-      { command: 'start', description: 'Открыть кофейню' },
-      { command: 'order', description: 'Заказать кофе' },
-      { command: 'new', description: 'Новый заказ' },
-      { command: 'orders', description: 'Последние заказы' },
-      { command: 'report', description: 'Выручка' },
-      { command: 'screen', description: 'Экран гостя и QR самозаказа' },
-      { command: 'staff', description: 'Сотрудники (владелец)' },
-    ])
-    .catch(() => {});
+  bot.api.setMyCommands(GUEST_COMMANDS).catch(() => {});
   return { bot, sendInvoice, formatZec };
 }

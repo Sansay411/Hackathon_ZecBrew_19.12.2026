@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderReconciliation, reconciliationExplorerUrl } from '../web/reconciliation.js';
+import { renderReconciliation, reconciliationExplorerUrl, poolLabel } from '../web/reconciliation.js';
 
 const txid = 'a'.repeat(64);
 const link = 'https://testnet.cipherscan.app/tx/' + txid;
@@ -15,9 +15,13 @@ test('reconciliation explorer permits only exact network, HTTPS and transaction'
 });
 
 test('reconciliation preserves evidence without linking simulated payments or raw memo HTML', () => {
-  const view = (source, status) => renderReconciliation({network:'test',source,rows:[
-    {code:'CAFE-001',txid,explorer_url:link,zec:'0.013',memo:'<b>raw note</b>',status,height:48,confirmations:3},
+  const view = (source, status, pool = 'ironwood') => renderReconciliation({network:'test',source,rows:[
+    {code:'CAFE-001',txid,pool,explorer_url:link,zec:'0.013',memo:'<b>raw note</b>',status,height:48,confirmations:3},
   ]}, {esc:value=>String(value).replaceAll('<','&lt;').replaceAll('>','&gt;'),zecLabel:String,dateTime:String});
+  assert.equal(poolLabel('ironwood'), 'Ironwood · NU6.3');
+  assert.equal(poolLabel('orchard'), 'Orchard');
+  assert.match(view('devtool','verified','ironwood'), /Ironwood · NU6\.3/);
+  assert.match(view('devtool','verified','orchard'), /Orchard/);
   assert.match(view('devtool','verified'), /Сверено с цепочкой/);
   assert.match(view('devtool','verified'), /Открыть в обозревателе/);
   assert.match(view('devtool','verified'), /&lt;b&gt;raw note/);

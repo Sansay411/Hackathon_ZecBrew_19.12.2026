@@ -19,25 +19,33 @@
   <header class="nav" id="nav">
     <a class="brand" href="#top" aria-label="ZecBrew"><img src="/assets/logo.png" alt="" width="36" height="36" /><span><b>ZecBrew</b> <i class="italic">coffee</i></span></a>
     <nav aria-label="Разделы">
-      <a href="#menu">Меню</a><a href="#how">Как платить</a><a href="#privacy">Приватность</a><a href="#business">Для кофейни</a>
+      <a href="#menu" data-i18n="nav.menu">Меню</a>
+      <a href="#how" data-i18n="nav.how">Как платить</a>
+      <a href="#privacy" data-i18n="nav.privacy">Приватность</a>
+      <a href="#business" data-i18n="nav.business">Для кофейни</a>
     </nav>
-    <a class="cta sm" href="/app">Открыть кассу</a>
+    <div class="lang-switch" id="lang-switch" role="group" aria-label="Language">
+      <button type="button" data-lang="ru" class="on" aria-pressed="true">RU</button>
+      <button type="button" data-lang="kk" aria-pressed="false">KZ</button>
+      <button type="button" data-lang="en" aria-pressed="false">EN</button>
+    </div>
+    <a class="cta sm" href="/app" data-i18n="nav.open">Открыть кассу</a>
   </header>
 
   <main id="top">
     <section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow reveal">Кофейня на Zcash</p>
-        <h1 class="reveal">Кофе, который<br /><i class="italic">не выдаёт</i> вашу выручку</h1>
-        <p class="lead reveal">Бариста выставляет счёт в Telegram, гость платит shielded ZEC по QR, касса сама видит оплату ключом просмотра. Ни терминала, ни публичной истории платежей.</p>
+        <p class="eyebrow reveal" data-i18n="hero.eyebrow">Кофейня на Zcash</p>
+        <h1 class="reveal" data-i18n-html="hero.title">Кофе, который<br /><i class="italic">не выдаёт</i> вашу выручку</h1>
+        <p class="lead reveal" data-i18n="hero.lead">Бариста выставляет счёт в Telegram, гость платит shielded ZEC по QR, касса сама видит оплату ключом просмотра. Ни терминала, ни публичной истории платежей.</p>
         <div class="hero-cta reveal">
-          <a class="cta" href="/app">Открыть кассу <span aria-hidden="true">→</span></a>
-          <a class="ghost-cta" href="#how">Как это работает</a>
+          <a class="cta" href="/app" data-i18n-html="hero.cta">Открыть кассу <span aria-hidden="true">→</span></a>
+          <a class="ghost-cta" href="#how" data-i18n="hero.more">Как это работает</a>
         </div>
         <dl class="hero-facts reveal">
-          <div><dt>секунды</dt><dd>до «оплата получена»</dd></div>
-          <div><dt>0</dt><dd>ключей траты на сервере</dd></div>
-          <div><dt>1 адрес</dt><dd>на каждый счёт</dd></div>
+          <div><dt data-i18n="hero.f1k">секунды</dt><dd data-i18n="hero.f1v">до «оплата получена»</dd></div>
+          <div><dt data-i18n="hero.f2k">0</dt><dd data-i18n="hero.f2v">ключей траты на сервере</dd></div>
+          <div><dt data-i18n="hero.f3k">1 адрес</dt><dd data-i18n="hero.f3v">на каждый счёт</dd></div>
         </dl>
       </div>
       <div class="hero-art" id="art" aria-hidden="true">
@@ -54,49 +62,111 @@
     <div class="marquee" aria-hidden="true"><div class="track" id="track"></div></div>
 
     <section class="block" id="menu">
-      <header class="block-head reveal"><p class="eyebrow">Меню</p><h2>Сварено <i class="italic">сегодня</i></h2>
-        <p>Цены в тенге. Сумма в Zcash фиксируется в счёте по живому курсу на 15 минут.</p></header>
+      <header class="block-head reveal">
+        <p class="eyebrow" data-i18n="menu.eyebrow">Меню</p>
+        <h2 data-i18n-html="menu.title">Сварено <i class="italic">сегодня</i></h2>
+        <p data-i18n="menu.lead">Цены указаны в валюте кофейни. Курс и срок оплаты фиксируются в счёте.</p>
+      </header>
       <div class="tabs reveal" id="tabs" role="tablist"></div>
       <div class="menu-grid" id="menu-grid"></div>
     </section>
 
     <section class="block" id="how">
-      <header class="block-head reveal"><p class="eyebrow">Оплата</p><h2>Четыре шага <i class="italic">без терминала</i></h2></header>
+      <header class="block-head reveal">
+        <p class="eyebrow" data-i18n="how.eyebrow">Оплата</p>
+        <h2 data-i18n-html="how.title">Четыре шага <i class="italic">без терминала</i></h2>
+      </header>
       <ol class="how">
-        <li class="reveal"><span class="n">01</span><img src="/assets/3d/receipt.webp" alt="" width="120" height="120" loading="lazy" /><h3>Счёт в Telegram</h3><p>Бариста отмечает напитки. Касса выдаёт новый адрес Orchard и QR по ZIP-321 с суммой и кодом заказа в memo.</p></li>
-        <li class="reveal"><span class="n">02</span><img src="/assets/3d/zec_coin.webp" alt="" width="120" height="120" loading="lazy" /><h3>Гость сканирует</h3><p>Zashi, Zingo или любой Zcash-кошелёк подставляет сумму и memo. Гость подтверждает перевод у себя.</p></li>
-        <li class="reveal"><span class="n">03</span><img src="/assets/3d/vault.webp" alt="" width="120" height="120" loading="lazy" /><h3>Касса видит ноту</h3><p>View-only кошелёк синхронизирует компактные блоки через lightwalletd и расшифровывает входящую ноту ключом просмотра.</p></li>
-        <li class="reveal"><span class="n">04</span><img src="/assets/3d/shield.webp" alt="" width="120" height="120" loading="lazy" /><h3>Оплачено в сети</h3><p>После подтверждения заказ закрывается сам, бариста получает вибро-отклик, бухгалтер видит запись в сверке.</p></li>
+        <li class="reveal"><span class="n">01</span><img src="/assets/3d/receipt.webp" alt="" width="120" height="120" loading="lazy" /><h3 data-i18n="how.s1t">Счёт в Telegram</h3><p data-i18n="how.s1p">Бариста отмечает напитки. Касса выдаёт новый адрес Orchard и QR по ZIP-321 с суммой и кодом заказа в memo.</p></li>
+        <li class="reveal"><span class="n">02</span><img src="/assets/3d/zec_coin.webp" alt="" width="120" height="120" loading="lazy" /><h3 data-i18n="how.s2t">Гость сканирует</h3><p data-i18n="how.s2p">Zingo, Zodl или любой совместимый Zcash-кошелёк подставляет сумму и memo. Гость подтверждает перевод у себя.</p></li>
+        <li class="reveal"><span class="n">03</span><img src="/assets/3d/vault.webp" alt="" width="120" height="120" loading="lazy" /><h3 data-i18n="how.s3t">Касса видит ноту</h3><p data-i18n="how.s3p">View-only кошелёк синхронизирует компактные блоки через lightwalletd и расшифровывает входящую ноту (Orchard / Ironwood) ключом просмотра.</p></li>
+        <li class="reveal"><span class="n">04</span><img src="/assets/3d/shield.webp" alt="" width="120" height="120" loading="lazy" /><h3 data-i18n="how.s4t">Оплачено в сети</h3><p data-i18n="how.s4p">После подтверждения заказ закрывается сам, бариста получает вибро-отклик, бухгалтер видит запись в сверке.</p></li>
       </ol>
     </section>
 
     <section class="block" id="privacy">
-      <header class="block-head reveal"><p class="eyebrow">Приватность</p><h2>Что видит <i class="italic">мир</i>, а что касса</h2></header>
+      <header class="block-head reveal">
+        <p class="eyebrow" data-i18n="priv.eyebrow">Приватность</p>
+        <h2 data-i18n-html="priv.title">Что видит <i class="italic">мир</i>, а что касса</h2>
+      </header>
       <div class="compare reveal">
-        <div class="col bad"><h3>Прозрачная криптовалюта</h3><ul>
-          <li>Выручка кафе видна любому по адресу</li><li>История каждого гостя связана с вашим адресом</li><li>Конкуренты считают ваши продажи по часам</li><li>Сумма и комментарий публичны</li></ul></div>
-        <div class="col good"><h3>ZecBrew на Zcash</h3><ul>
-          <li>Сумма и memo зашифрованы в shielded-пуле</li><li>Новый адрес на каждый счёт, платежи не связываются</li><li>Бухгалтер получает сверку по ключу просмотра</li><li>Ключ траты не покидает кошелёк владельца</li></ul></div>
+        <div class="col bad"><h3 data-i18n="priv.bad">Прозрачная криптовалюта</h3><ul>
+          <li data-i18n="priv.b1">Выручка кафе видна любому по адресу</li>
+          <li data-i18n="priv.b2">История каждого гостя связана с вашим адресом</li>
+          <li data-i18n="priv.b3">Конкуренты считают ваши продажи по часам</li>
+          <li data-i18n="priv.b4">Сумма и комментарий публичны</li>
+        </ul></div>
+        <div class="col good"><h3 data-i18n="priv.good">ZecBrew на Zcash</h3><ul>
+          <li data-i18n="priv.g1">Сумма и memo зашифрованы в shielded-пуле</li>
+          <li data-i18n="priv.g2">Новый адрес на каждый счёт, платежи не связываются</li>
+          <li data-i18n="priv.g3">Бухгалтер получает сверку по ключу просмотра</li>
+          <li data-i18n="priv.g4">Ключ траты не покидает кошелёк владельца</li>
+        </ul></div>
       </div>
     </section>
 
     <section class="block" id="business">
-      <header class="block-head reveal"><p class="eyebrow">Для кофейни</p><h2>Три роли, <i class="italic">одна касса</i></h2></header>
+      <header class="block-head reveal">
+        <p class="eyebrow" data-i18n="biz.eyebrow">Для кофейни</p>
+        <h2 data-i18n-html="biz.title">Три роли, <i class="italic">одна касса</i></h2>
+      </header>
       <div class="roles">
-        <article class="reveal"><h3>Бариста</h3><p>Меню, счёт с QR, статус оплаты и экран для гостя. Видит только свою смену.</p><ul><li>Счёт за 3 касания</li><li>Частичная оплата и QR на остаток</li><li>Отмена с проверкой поступлений</li></ul></article>
-        <article class="reveal"><h3>Бухгалтер</h3><p>Выручка в ₸ и ZEC, курсовая разница, сверка с цепочкой и CSV.</p><ul><li>Каждая нота с txid и блоком</li><li>Платежи без заказа отдельно</li><li>Ссылка на обозреватель</li></ul></article>
-        <article class="reveal"><h3>Владелец</h3><p>Цены, стоп-лист, команда по Telegram ID и QR самозаказа на столики.</p><ul><li>Только ключ просмотра на сервере</li><li>Смена ссылок экранов в одно касание</li><li>Роли проверяются на сервере</li></ul></article>
+        <article class="reveal"><h3 data-i18n="role.b">Бариста</h3><p data-i18n="role.bp">Меню, счёт с QR, статус оплаты и экран для гостя. Видит только свою смену.</p><ul><li data-i18n="role.b1">Счёт за 3 касания</li><li data-i18n="role.b2">Частичная оплата и QR на остаток</li><li data-i18n="role.b3">Отмена с проверкой поступлений</li></ul></article>
+        <article class="reveal"><h3 data-i18n="role.a">Бухгалтер</h3><p data-i18n="role.ap">Выручка в ₸ и ZEC, курсовая разница, сверка с цепочкой, CSV и JSON.</p><ul><li data-i18n="role.a1">Каждая нота с txid, пулом и блоком</li><li data-i18n="role.a2">Платежи без заказа отдельно</li><li data-i18n="role.a3">Ссылка на обозреватель</li></ul></article>
+        <article class="reveal"><h3 data-i18n="role.o">Владелец</h3><p data-i18n="role.op">Цены, стоп-лист, команда, приглашения и QR самозаказа на столики.</p><ul><li data-i18n="role.o1">Только ключ просмотра на сервере</li><li data-i18n="role.o2">Смена ссылок экранов в одно касание</li><li data-i18n="role.o3">Режимы допуска гостей</li></ul></article>
       </div>
-      <div class="tech reveal"><span>ZIP-321</span><span>ZIP-302 memo</span><span>Orchard</span><span>Unified Viewing Key</span><span>lightwalletd</span><span>Telegram Mini App</span></div>
+      <div class="tech reveal"><span>ZIP-321</span><span>ZIP-302 memo</span><span>Orchard</span><span>Ironwood · NU6.3</span><span>Unified Viewing Key</span><span>lightwalletd</span><span>Telegram Mini App</span></div>
+    </section>
+
+    <section class="block" id="beyond">
+      <header class="block-head reveal">
+        <p class="eyebrow" data-i18n="beyond.eyebrow">Ядро кассы</p>
+        <h2 data-i18n-html="beyond.title">От кофейни — <i class="italic">к любому чеку</i></h2>
+        <p data-i18n="beyond.lead">Кофейня — живой пример. То же view-only ядро с отдельным адресом на счёт подходит для любого малого бизнеса.</p>
+      </header>
+      <div class="roles scenarios">
+        <article class="reveal"><span class="tag is-live" data-i18n="beyond.c1b">Работает сейчас</span><h3 data-i18n="beyond.c1t">Кофейня и пекарня</h3><p data-i18n="beyond.c1p">Меню, экран стойки, самозаказ по QR со столика и учёт команды.</p></article>
+        <article class="reveal"><span class="tag" data-i18n="beyond.c2b">Тот же поток</span><h3 data-i18n="beyond.c2t">Ивенты и кампус</h3><p data-i18n="beyond.c2p">Билеты, мерч и бронь — два одинаковых платежа не путаются благодаря уникальным адресам.</p></article>
+        <article class="reveal"><span class="tag" data-i18n="beyond.c3b">Тот же поток</span><h3 data-i18n="beyond.c3t">Услуги и студии</h3><p data-i18n="beyond.c3p">Выставление счёта в Telegram и приватная сверка без раскрытия казны клиентам.</p></article>
+      </div>
+      <ol class="connect-steps reveal">
+        <li data-i18n-html="beyond.s1"><b>01 · UFVK</b> — импортируйте только ключ просмотра в изолированный view-only кошелёк.</li>
+        <li data-i18n-html="beyond.s2"><b>02 · Позиции</b> — задайте свои товары и цены в ₸ через панель владельца.</li>
+        <li data-i18n-html="beyond.s3"><b>03 · QR и сверка</b> — принимайте shielded-платежи (Orchard / Ironwood) и выгружайте CSV / JSON.</li>
+      </ol>
+    </section>
+
+    <section class="block" id="accounting">
+      <header class="block-head reveal">
+        <p class="eyebrow" data-i18n="acc.eyebrow">Учёт и границы</p>
+        <h2 data-i18n-html="acc.title">Бухгалтерия <i class="italic">без иллюзий</i></h2>
+      </header>
+      <div class="compare reveal">
+        <div class="col good"><h3 data-i18n="acc.left">Что даёт ZecBrew для учёта</h3><ul>
+          <li data-i18n="acc.l1">Фиксация курса ₸ → ZEC в момент выставления счёта</li>
+          <li data-i18n="acc.l2">Расчёт курсовой разницы (fx_diff) при поздней оплате</li>
+          <li data-i18n="acc.l3">Разделение ролей: бариста не видит общую выручку и memo</li>
+          <li data-i18n="acc.l4">Экспорт CSV и очищенного JSON-подтверждения через UFVK</li>
+        </ul></div>
+        <div class="col note"><h3 data-i18n="acc.right">Важная правовая оговорка</h3><ul>
+          <li data-i18n="acc.r1">Это технический прототип в сети Zcash testnet (TAZ)</li>
+          <li data-i18n="acc.r2">Не является фискальной кассой (ККМ / ОФД)</li>
+          <li data-i18n="acc.r3">Не является налоговой или юридической консультацией</li>
+          <li data-i18n="acc.r4">Возможность реального приёма ZEC зависит от законов вашей страны</li>
+        </ul></div>
+      </div>
     </section>
 
     <section class="final studio reveal">
-      <h2>Кофе за <i class="italic">Zcash</i></h2>
-      <p>Выберите напиток, покажите QR и получите оплату без публичной истории выручки.</p>
-      <div class="hero-cta"><a class="cta" href="/app">Открыть кассу</a><a class="ghost-cta" href="https://github.com/Sansay411/Hackathon_ZecBrew_19.12.2026" rel="noopener">Исходный код</a></div>
+      <h2 data-i18n-html="final.title">Кофе за <i class="italic">Zcash</i></h2>
+      <p data-i18n="final.lead">Выберите напиток, покажите QR и получите оплату без публичной истории выручки.</p>
+      <div class="hero-cta">
+        <a class="cta" href="/app" data-i18n="final.cta">Открыть кассу</a>
+        <a class="ghost-cta" href="https://github.com/Sansay411/Hackathon_ZecBrew_19.12.2026" rel="noopener" data-i18n="final.src">Исходный код</a>
+      </div>
     </section>
   </main>
-  <footer class="foot"><span>© ZecBrew · MIT</span></footer>
+  <footer class="foot"><span data-i18n="foot.note">© ZecBrew · MIT · Zcash Testnet prototype</span></footer>
   <script type="module" src="/ui/site.js"></script>
 </body>
 </html>

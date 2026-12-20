@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { decodeMemo } from './watcher.js';
+import { decodeMemo, codeFromMemo, noteKey } from './watcher.js';
 import { assertViewOnly, withWalletLock } from './diversified.js';
 
 const POOL = { 0: 'transparent', 2: 'sapling', 3: 'orchard', 4: 'ironwood' };
@@ -70,8 +70,10 @@ function hasScanCoverage(db, height) {
 
 export function readWalletState(dbFile, ufvk) {
   return inspect(dbFile, ufvk, (db) => {
-    const height = db.prepare('SELECT MAX(height) AS h FROM blocks').get().h;
-    return { height, complete: hasScanCoverage(db, height), notes: incoming(db) };
+    const hasTime = db.prepare('PRAGMA table_info(blocks)').all().some(c => c.name === 'time');
+    const tip = db.prepare('SELECT height, ' + (hasTime ? 'time' : 'NULL') + ' AS blockTime FROM blocks ORDER BY height DESC LIMIT 1').get();
+    const height = tip?.height;
+    return { height, blockTime: tip?.blockTime, complete: hasScanCoverage(db, height), notes: incoming(db) };
   });
 }
 
@@ -84,8 +86,16 @@ export function walletScanReady(tip, height) {
     height > 0 && height <= tip && tip - height <= 2;
 }
 
+export function walletTipFresh(blockTime, network, now = Date.now()) {
+  // Older wallet schemas expose height only. Their provider also requires a progressing tip.
+  if (blockTime == null) return true;
+  const age = now / 1000 - blockTime;
+  return Number.isSafeInteger(blockTime) && blockTime > 0 && age >= -2 * 3600 &&
+    age <= (network === 'test' ? 12 : 3) * 3600;
+}
+
 // A public TxID alone does not establish that the café received this payment.
-export function verifyPaidOutput(file, txid, tx, notes, tip, minConf, network) {
+export function verifyPaidOutput(file, txid, tx, notes, tip, minConf, network, toleranceZat = 0) {
   if (!tx) throw new Error('Транзакция отсутствует в основной цепочке этой сети');
   if (!['test', 'main'].includes(network) || !Number.isSafeInteger(tip) ||
       !Number.isSafeInteger(minConf) || minConf < 1 || !Number.isSafeInteger(tx.height) ||
@@ -94,12 +104,33 @@ export function verifyPaidOutput(file, txid, tx, notes, tip, minConf, network) {
   if (!matching.length) throw new Error('Нет входящей ноты с таким txid и высотой у кассы. Дождитесь sync.');
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    const paid = db.prepare(`SELECT 1 FROM payments p JOIN orders o ON o.id = p.order_id
+    if (!Number.isSafeInteger(toleranceZat) || toleranceZat < 0) throw new Error('Некорректный допуск оплаты');
+    db.exec('BEGIN');
+    const paid = db.prepare(`SELECT o.id,o.code,o.address,o.amount_zat FROM payments p JOIN orders o ON o.id = p.order_id
       WHERE p.txid = ? AND p.pool = ? AND p.output_index = ? AND p.zat = ? AND p.height = ?
         AND p.confirmations >= ? AND p.active = 1 AND p.match = 'address'
         AND p.provider = 'devtool' AND p.network = ?
         AND o.address = ? AND o.status = 'paid' AND o.payment_provider = 'devtool' AND o.payment_network = ?`);
-    if (!matching.some((n) => paid.get(n.txid, n.pool, n.index, n.zat, n.height, minConf, network, n.address, network))) {
+    const candidates = matching.map(n => paid.get(n.txid, n.pool, n.index, n.zat, n.height, minConf, network, n.address, network)).filter(Boolean);
+    const snapshot = new Map(notes.map(n => [noteKey(n), n]));
+    if (snapshot.size !== notes.length) throw new Error('Повтор выхода в снимке кошелька');
+    const ledger = db.prepare(`SELECT txid, pool, output_index AS idx, zat, height, memo FROM payments
+      WHERE order_id=? AND active=1 AND match='address' AND provider='devtool' AND network=? AND confirmations>=?`);
+    if (!candidates.some(o => {
+      if (!Number.isSafeInteger(o.amount_zat) || o.amount_zat <= 0) return false;
+      let covered = 0, includesRequested = false;
+      for (const row of ledger.all(o.id, network, minConf)) {
+        const n = snapshot.get(noteKey({ ...row, index: row.idx }));
+        const code = codeFromMemo(n?.memo);
+        if (!n || !BILL_POOLS.has(n.pool) || n.address !== o.address || (code && code !== o.code) ||
+            n.zat !== row.zat || !Number.isSafeInteger(n.zat) || n.zat <= 0 ||
+            (n.memo || '') !== (row.memo || '') || n.height !== row.height || !Number.isSafeInteger(n.height) ||
+            n.height <= 0 || tip - n.height + 1 < minConf) continue;
+        covered += n.zat;
+        if (n.txid === txid && n.height === tx.height) includesRequested = true;
+      }
+      return includesRequested && Number.isSafeInteger(covered) && covered > 0 && covered + toleranceZat >= o.amount_zat;
+    })) {
       throw new Error('Выход получен, но соответствующий заказ ещё не отмечен «Оплачено».');
     }
   } finally { db.close(); }
@@ -155,6 +186,9 @@ export async function assertChain(lwd, network) {
   if (!['main', 'test'].includes(network) || info.chainName !== network || !(info.blockHeight > 0)) {
     throw new Error('lightwalletd: сеть не совпадает с ZCASH_NETWORK или высота недоступна');
   }
+  if (info.estimatedHeight > info.blockHeight + (network === 'test' ? 24 : 8)) {
+    throw new Error('lightwalletd: узел отстаёт от ожидаемой вершины');
+  }
   return info;
 }
 
@@ -203,10 +237,12 @@ export class DevtoolProvider {
     if (!this.ready()) throw new Error('Нет view-only кошелька: npm run testnet:init или npm run wallet:init');
     await this.sync();
     const tip = await this.tip();
-    const { height, complete, notes } = readWalletState(this.dbFile, this.ufvk);
+    const { height, blockTime, complete, notes } = readWalletState(this.dbFile, this.ufvk);
     // An incomplete or regressed wallet snapshot is not evidence that outputs
     // disappeared. Do not send it to the ledger or advertise payable invoices.
-    if (!complete || !walletScanReady(tip, height)) throw new Error('Кошелёк ещё синхронизируется или сеть недоступна');
+    if (!complete || !walletScanReady(tip, height) || !walletTipFresh(blockTime, this.network)) throw new Error('Кошелёк ещё синхронизируется или сеть недоступна');
+    if (this.observedTip !== tip) this.lastTipChange = Date.now();
+    if (Date.now() - this.lastTipChange > (this.network === 'test' ? 12 : 3) * 3600_000) throw new Error('Вершина цепочки давно не менялась');
     this.observedTip = tip;
     this.walletNotes = notes.map((n) => ({
       ...n,

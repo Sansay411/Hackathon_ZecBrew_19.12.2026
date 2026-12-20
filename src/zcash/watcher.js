@@ -50,10 +50,11 @@ export function attributeNote(note, recentOrders) {
 }
 
 export class RpcProvider {
-  constructor({ url, user, password, address, fetchImpl = globalThis.fetch }) {
+  constructor({ url, user, password, address, network, fetchImpl = globalThis.fetch }) {
     this.name = 'rpc';
     this.url = url;
     this.address = address;
+    this.network = network;
     this.auth = user ? `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}` : null;
     this.fetch = fetchImpl;
     this.id = 0;
@@ -69,7 +70,7 @@ export class RpcProvider {
       signal: AbortSignal.timeout(10_000),
     });
     const body = await res.json().catch(() => null);
-    if (!body) throw new Error(`RPC ${method}: HTTP ${res.status}`);
+    if (!res.ok || !body || !Object.hasOwn(body, 'result')) throw new Error(`RPC ${method}: HTTP ${res.status}`);
     if (body.error) throw new Error(`RPC ${method}: ${body.error.message}`);
     return body.result;
   }
@@ -79,8 +80,16 @@ export class RpcProvider {
   }
 
   async received() {
+    const chain = await this.call('getblockchaininfo');
+    if (!chain || chain.chain !== this.network || chain.initial_block_download_complete === false ||
+        chain.initialblockdownload === true || !Number.isSafeInteger(chain.blocks) || chain.blocks < 1 ||
+        (Number.isFinite(chain.headers) && chain.headers - chain.blocks > 2)) {
+      throw new Error('RPC: узел не готов или подключён к другой сети');
+    }
     // minconf 0: видим и неподтверждённые, решение по подтверждениям принимает касса.
     const rows = await this.call('z_listreceivedbyaddress', [this.address, 0]);
+    if (!Array.isArray(rows)) throw new Error('RPC: нет полного списка поступлений');
+    this.observedTip = chain.blocks;
     return rows
       .filter((r) => !r.change)
       .map((r) => ({
@@ -90,7 +99,10 @@ export class RpcProvider {
         zat: r.amountZat ?? Math.round(r.amount * 1e8),
         memo: r.memoStr ?? decodeMemo(r.memo),
         height: r.blockheight ?? null,
-        confirmations: r.confirmations ?? 0,
+        // Some node versions report only blockheight. Never trust a depth
+        // larger than the validated node tip can actually support.
+        confirmations: Number.isSafeInteger(r.blockheight) && r.blockheight > 0
+          ? Math.min(r.confirmations ?? Infinity, Math.max(0, chain.blocks - r.blockheight + 1)) : 0,
       }));
   }
 }
@@ -147,7 +159,7 @@ export class PaymentWatcher {
   }
 
   readyForPayment() {
-    if (this.provider.name !== 'devtool') return true;
+    if (this.provider.name === 'mock') return true;
     if (this.lastSuccessfulPoll == null || this.status.lastError !== null) return false;
     const age = this.now() - this.lastSuccessfulPoll;
     return age >= 0 && age <= Math.max(30_000, this.pollMs * 2);

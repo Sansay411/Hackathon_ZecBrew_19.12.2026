@@ -29,7 +29,8 @@ if (unsafe) {
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
-const db = openDb(config.dbPath);
+const scope = [config.devAuth ? 'local' : 'telegram', config.zcash.network, config.zcash.provider].join(':');
+const db = openDb(config.dbPath, { scope, minConf: config.zcash.minConf });
 const rates = new RateService({ fiat: config.fiat, fixedRate: config.fixedRate, ...config.rates,
   log: { warn: () => console.warn('[rates] Нет свежего курса ZEC.') },
 });
@@ -48,7 +49,7 @@ rates.start();
 const z = config.zcash;
 function makeProvider() {
   if (z.provider === 'rpc') {
-    return new RpcProvider({ url: z.rpcUrl, user: z.rpcUser, password: z.rpcPassword, address: z.address });
+    return new RpcProvider({ network: z.network, url: z.rpcUrl, user: z.rpcUser, password: z.rpcPassword, address: z.address });
   }
   if (z.provider === 'devtool') {
     const lwd = new LightwalletdClient(z.lightwalletd);
@@ -83,7 +84,10 @@ app.use((_req, res, next) => {
 app.locals.watcher = watcher;
 if (config.miniAppUrl) app.use('/api', miniAppCors(config.miniAppUrl));
 app.use('/api/public', createPublicApi({ cafe, config, rates }));
-app.use('/api', createApi({ cafe, config, watcher, rates }));
+let bot;
+// Имя бота известно после подключения к Telegram; нужно для ссылок-приглашений.
+const botName = () => { try { return bot?.botInfo.username ?? null; } catch { return null; } };
+app.use('/api', createApi({ cafe, config, watcher, rates, botName }));
 app.use(express.static(path.join(root, '..', 'web'), { extensions: ['html'] }));
 // three.js для 3D-сцен экрана клиента: раздаём локально, чтобы касса работала без внешних CDN.
 const three = path.join(root, '..', 'node_modules', 'three');
@@ -97,7 +101,7 @@ app.listen(config.port, listenHost(config), () => {
 });
 
 if (config.botToken) {
-  const { bot } = createBot({ cafe, config, watcher });
+  ({ bot } = createBot({ cafe, config, watcher }));
   bot.start({ onStart: (me) => console.log(`   бот: @${me.username}`) }).catch(() => console.error('[bot] Не удалось запустить бота; проверьте BOT_TOKEN и подключение.'));
   const stop = () => bot.stop().finally(() => process.exit(0));
   process.once('SIGINT', stop);

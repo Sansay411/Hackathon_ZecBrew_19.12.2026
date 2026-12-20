@@ -398,7 +398,7 @@ body.locked { overflow: hidden; }
   #top { padding-top: calc(var(--safe-top) + 10px); min-height: 60px; }
   .brand span { font-size: 16px; } .brand i { font-size: 18px; }
   .chain { margin-left: auto; }
-  .chain-pill span { display: none; }
+  .chain-pill { max-width: 46vw; padding: 5px 8px; font-size: 11px; white-space: normal; line-height: 1.2; }
   /* Content always ends above the dock and the cart bar: nothing hides under them. */
   #view { padding-top: 20px; padding-bottom: calc(var(--safe-bottom) + var(--dock-h) + 40px); }
   body.has-cartbar #view { padding-bottom: calc(var(--safe-bottom) + var(--dock-h) + var(--cartbar-h) + 52px); }
@@ -440,5 +440,5 @@ body.locked { overflow: hidden; }
   #top { gap: 10px; }
   body:has(#nav .tab:nth-child(6)) .brand span { display: none; }
   .tab { padding: 10px 11px; gap: 6px; font-size: 14px; }
-  .chain-pill span { display: none; }
+  .chain-pill { max-width: 14ch; padding: 6px 8px; font-size: 11px; white-space: normal; line-height: 1.2; }
 }

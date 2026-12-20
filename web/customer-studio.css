@@ -76,6 +76,25 @@ html:has(.guest[data-step="ready"], .guest[data-step="payment-success"]) .guest 
 
 .guest #toast, #connection { background: #f6f4ee; color: #15130e; border: 0; }
 
+/* ---------- paying from the same phone ---------- */
+.pay-here { display: grid; gap: 14px; padding: 18px; border-radius: 26px; background: var(--zb-surface); border: 1px solid var(--zb-line); }
+.pay-here h2 { margin: 0; font: 700 19px/1.2 var(--font); letter-spacing: -.02em; }
+.pay-here ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: pay; }
+.pay-here li { display: flex; align-items: center; gap: 10px; counter-increment: pay; color: var(--zb-muted); font-size: 14.5px; line-height: 1.35; }
+.pay-here li::before { content: counter(pay); flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(244, 183, 40, .16); color: var(--zb-amber-2); font-size: 13px; font-weight: 700; }
+.pay-copy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.guest .pay-copy button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 50px; padding: 0 6px; border-radius: 16px; background: var(--zb-podium); border: 1px solid var(--zb-line); color: var(--zb-ink); font-size: 14px; font-weight: 600; }
+.pay-copy button svg { flex: none; color: var(--zb-amber-2); }
+.pay-copy textarea { grid-column: 1 / -1; width: 100%; min-height: 76px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--zb-amber); background: #100f0c; color: var(--zb-ink); font: 13px/1.4 ui-monospace, monospace; resize: none; }
+.guest .qr-toggle { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 0 16px; border-radius: 999px; background: transparent; border: 1px solid var(--zb-line); color: var(--zb-muted); font-weight: 600; font-size: 14px; }
+.guest .invoice .pay-here ~ .qr-panel { order: 0; }
+
+/* ---------- my orders ---------- */
+.guest .mine-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; border-radius: 20px; background: var(--zb-surface); border: 1px solid var(--zb-line); color: var(--zb-ink); text-align: left; }
+.mine-row span { display: grid; gap: 2px; min-width: 0; }
+.mine-row span:last-child:not(:first-child) { flex: none; justify-items: end; }
+.mine-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--zb-muted); font-size: 13px; }
+
 @media (max-width: 740px) {
   .guest .description h2 { font-size: 24px; }
   .description b { font-size: 19px; }
@@ -105,6 +124,12 @@ html:has(.guest[data-step="ready"], .guest[data-step="payment-success"]) .guest 
 .guest .invoice .qr-panel .qr { width: min(84vw, 62vh, 460px); height: auto; aspect-ratio: 1; padding: 8px; }
 .guest.mode-display .invoice .qr-panel .qr { width: min(84vw, 62vh, 560px); }
 @media (min-width: 741px) { .guest.mode-display .invoice .qr-panel .qr { width: min(44vw, 68vh, 560px); } }
+/* Personal-device history is optional; keep the preference reachable by touch/keyboard. */
+.history-options { margin-block: 20px; padding: 16px; border: 1px solid currentColor; border-radius: 18px; }
+.history-options label { display: flex; gap: 10px; align-items: center; min-height: 44px; cursor: pointer; }
+.history-options input { width: 20px; height: 20px; flex: none; }
+.history-options .qr-toggle, .recover .qr-toggle { min-height: 44px; }
+.history-options :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 /* On a phone the amount and the receipt use the whole width under the code. */
 @media (max-width: 740px) {
   .guest .invoice > :is(.invoice-main, .receipt) { align-self: stretch; width: 100%; text-align: center; }

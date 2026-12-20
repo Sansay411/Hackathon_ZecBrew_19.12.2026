@@ -25,6 +25,17 @@ export function walletSnapshot(notes, minConf, syncedAt = Date.now()) {
   return { outputs, minConf, syncedAt: new Date(syncedAt).toISOString() };
 }
 
+// Ignore only the observation time, never a field used for identity, credit or audit.
+export function sameWalletOutputs(a, b) {
+  if (!a || !b || a.minConf !== b.minConf || a.outputs.size !== b.outputs.size) return false;
+  for (const [key, n] of b.outputs) {
+    const prev = a.outputs.get(key);
+    if (!prev || n.address !== prev.address || n.zat !== prev.zat || n.memo !== prev.memo ||
+        n.height !== prev.height || n.confirmations !== prev.confirmations) return false;
+  }
+  return true;
+}
+
 // Each snapshot is authoritative for the current network. Keep the historical row
 // on disappearance/reorg, but remove that output from seen and confirmed balances.
 export function applySnapshot(db, network, snapshot, touched, unmatched) {
@@ -38,9 +49,13 @@ export function applySnapshot(db, network, snapshot, touched, unmatched) {
   );
   const update = db.prepare('UPDATE payments SET active = 1, height = ?, confirmations = ?, memo = ?, order_id = ?, match = ? WHERE id = ?');
   const deactivate = db.prepare('UPDATE payments SET active = 0, confirmations = 0 WHERE id = ?');
+  const recipients = new Map();
 
   for (const [key, n] of snapshot.outputs) {
-    const recipient = BILL_POOLS.has(n.pool) && n.address ? invoice.get(network, n.address) : null;
+    if (BILL_POOLS.has(n.pool) && n.address && !recipients.has(n.address)) {
+      recipients.set(n.address, invoice.get(network, n.address) ?? null);
+    }
+    const recipient = BILL_POOLS.has(n.pool) && n.address ? recipients.get(n.address) : null;
     const code = codeFromMemo(n.memo);
     const orderId = recipient && (!code || code === recipient.code) ? recipient.id : null;
     const match = orderId ? 'address' : 'none';
@@ -53,6 +68,17 @@ export function applySnapshot(db, network, snapshot, touched, unmatched) {
     }
     // Never reassign an already matched output. Full transaction enhancement may
     // fill a memo previously unavailable in the compact block.
+    // A later wallet enhancement can reveal a conflicting memo on a previously
+    // attributed mempool note. Keep the actual received money in the unmatched
+    // queue while releasing its old order, instead of treating it as missing.
+    if (row.order_id && !orderId && recipient?.id === row.order_id && code && code !== recipient.code &&
+        row.zat === n.zat && (!row.memo || row.memo === n.memo)) {
+      prior.delete(key);
+      update.run(n.height, n.confirmations, n.memo, null, 'none', row.id);
+      touched.add(row.order_id);
+      unmatched.push({ txid: n.txid, zat: n.zat, zec: formatZec(n.zat), memo: n.memo });
+      continue;
+    }
     if (row.txid !== n.txid || row.pool !== n.pool || row.output_index !== n.index ||
         row.zat !== n.zat || (row.memo && row.memo !== n.memo) ||
         (row.order_id && row.order_id !== orderId)) continue;
@@ -87,14 +113,15 @@ function statusOf(p, snapshot) {
 
 // Verify each output independently (one tx can pay multiple orders or only part
 // of one). Explorer links contain only a public txid; the server never visits them.
-export function reconciliationReport(db, { from, to, source, network, snapshot, maxAgeMs }) {
+export function reconciliationReport(db, { from, to, source, network, snapshot, maxAgeMs, orderId = null }) {
   const age = snapshot ? Date.now() - Date.parse(snapshot.syncedAt) : Infinity;
   const fresh = age >= 0 && age <= maxAgeMs ? snapshot : null;
   const entries = db.prepare(
     'SELECT p.*, o.code, o.address, o.payment_provider, o.payment_network ' +
     'FROM payments p LEFT JOIN orders o ON o.id = p.order_id ' +
-    'WHERE p.seen_at <= ? AND (p.seen_at >= ? OR o.paid_at BETWEEN ? AND ?) ORDER BY p.id DESC',
-  ).all(to, from, from, to);
+    (orderId == null ? 'WHERE p.seen_at <= ? AND (p.seen_at >= ? OR o.paid_at BETWEEN ? AND ?)' : 'WHERE p.order_id=? AND p.provider=? AND p.network=?') +
+    ' ORDER BY p.id DESC',
+  ).all(...(orderId == null ? [to, from, from, to] : [orderId, source, network]));
   const rows = entries.map((p) => {
     const status = statusOf(p, p.network === network && p.provider === source ? fresh : null);
     const host = p.network === 'test' ? 'testnet.cipherscan.app' : p.network === 'main' ? 'cipherscan.app' : null;

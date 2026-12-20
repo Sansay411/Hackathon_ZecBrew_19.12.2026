@@ -325,7 +325,8 @@
   border: 1px solid rgba(255, 213, 142, 0.22); padding: 10px 18px; font-size: 13px;
   max-width: calc(100% - 32px); pointer-events: none;
 }
-.guest #toast { bottom: calc(80px + var(--bottom)); opacity: 0; }
+/* theme.css pins #toast to the top; without top:auto both edges apply and it stretches over the screen. */
+.guest #toast { top: auto; bottom: calc(80px + var(--bottom)); opacity: 0; width: max-content; }
 .guest #toast.show { opacity: 1; }
 #connection { top: calc(8px + var(--top)); }
 

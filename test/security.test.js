@@ -159,7 +159,11 @@ test('QR для меню не показывает текущий чужой с�
     assert.equal((await call('/public/orders/' + receipt.code, null, { headers })).status, 200);
     assert.equal((await call('/public/orders/' + receipt.code, null, { headers: { 'x-display-token': menuToken } })).status, 404);
     assert.equal((await call('/display/rotate', 1, post({}))).status, 200);
-    for (const url of [menuURL, '/public/display?t=' + link.token, receiptURL]) assert.equal((await call(url)).status, 403);
+    for (const url of [menuURL, '/public/display?t=' + link.token]) assert.equal((await call(url)).status, 403);
+    assert.equal((await call('/public/orders?t=' + menuToken, null, post({ items: [{ id: 1, qty: 1 }] }))).status, 403);
+    assert.equal((await call(receiptURL)).status, 200, 'a private receipt survives shop-link rotation');
+    assert.equal((await call('/public/orders/' + receipt.code, null, { headers: { 'x-order-key': receipt.key } })).status, 200);
+    assert.equal((await call('/public/orders/' + receipt.code)).status, 404);
   });
 });
 
@@ -265,8 +269,11 @@ test('бариста не получает личные Telegram ID и соде�
   const order = await cafe.createOrder({ items: [{ id: 1, qty: 1 }], baristaId: 2, chatId: 777 });
   cafe.setOrderMessage(order.id, 777, 888);
   const payment = { txid: 'ab'.repeat(32), index: 0, pool: 'orchard', memo: order.memo, zat: order.amount_zat, confirmations: 1 };
-  cafe.ingestPayments([payment]);
   await withServer(app, async (call) => {
+    const awaiting = await (await call('/orders/' + order.id, 2)).json();
+    assert.equal(awaiting.payment_uri, order.payment_uri);
+    assert.ok(awaiting.qr, 'a payable invoice has a QR');
+    cafe.ingestPayments([payment]);
     const current = await (await call('/orders/' + order.id, 2)).json();
     const [list] = await (await call('/orders', 2)).json();
     const [report] = (await (await call('/report', 3)).json()).payments;
@@ -276,7 +283,9 @@ test('бариста не получает личные Telegram ID и соде�
     assert.equal(current.payments[0].memo, undefined);
     assert.equal(current.payments[0].txid, payment.txid);
     assert.equal(current.memo, order.memo);
-    assert.equal(current.payment_uri, order.payment_uri);
+    assert.equal(current.status, 'paid');
+    assert.equal(current.payment_uri, null, 'never offer another payment after settlement');
+    assert.equal(current.qr, null);
     assert.equal((await call('/payments', 2)).status, 403);
     assert.equal((await (await call('/payments', 3)).json())[0].memo, order.memo);
   });
@@ -289,4 +298,33 @@ test('CSV: текстовые поля безопасны для таблиц и
   assert.equal(csvCell('=1'), "'=1");
   assert.equal(csvCell('  +1'), "'  +1");
   assert.equal(csvCell(-12.4), '-12.4');
+});
+
+test('proof.json доступен только бухгалтеру/владельцу и не содержит memo, адреса или ключи', async (t) => {
+  const { app, cafe, db } = makeApp();
+  t.after(() => db.close());
+  const order = await cafe.createOrder({ items: [{ id: 1, qty: 1 }], baristaId: 2, chatId: 777 });
+  const other = await cafe.createOrder({ items: [{ id: 2, qty: 1 }], baristaId: 2 });
+  cafe.ingestPayments([
+    { txid: 'cd'.repeat(32), index: 1, pool: 'orchard', memo: order.memo, zat: order.amount_zat, confirmations: 2, height: 12345 },
+    { txid: 'dd'.repeat(32), index: 1, pool: 'orchard', memo: other.memo, zat: other.amount_zat, confirmations: 2, height: 12345 },
+  ]);
+  await withServer(app, async (call) => {
+    assert.equal((await call('/report/proof.json', 2)).status, 403);
+    assert.deepEqual((await (await call('/report/proof.json', 3)).json()).rows, []);
+    const chosen = '/report/proof.json?order_id=' + order.id;
+    assert.equal((await call(chosen, 2)).status, 403);
+    const res = await call(chosen, 3);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.schema, 'zecbrew-reconciliation-proof-v2');
+    assert.equal(body.rows.length, 1);
+    assert.equal(body.rows[0].txid, 'cd'.repeat(32));
+    assert.equal(body.rows[0].pool, 'orchard');
+    assert.equal(body.rows[0].height, 12345);
+    assert.equal(body.rows[0].confirmations, 2);
+    const raw = JSON.stringify(body);
+    assert.ok(!('memo' in body.rows[0]) && !('address' in body.rows[0]));
+    assert.ok(!raw.includes(order.memo) && !raw.includes(other.memo) && !raw.includes('dd'.repeat(32)) && !raw.includes('uview') && !raw.includes(order.address));
+  });
 });

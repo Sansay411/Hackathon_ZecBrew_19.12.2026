@@ -35,10 +35,10 @@ test('--tx requires chain height, a wallet note and the exact paid café output'
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'zb-ledger-')), 'ledger.db');
   const db = new DatabaseSync(file);
   const note = { txid: 'unit-test-only', pool: 'orchard', index: 3, zat: 2500, height: 204, address: 'unit-order-A' };
-  db.exec(`CREATE TABLE orders (id, address, status, payment_provider, payment_network);
-    CREATE TABLE payments (order_id, txid, pool, output_index, zat, height, confirmations, active, match, provider, network);
-    INSERT INTO orders VALUES (3,'unit-order-A','pending','devtool','test');`);
-  db.prepare("INSERT INTO payments VALUES (3,?,?,?,?,?,1,1,'address','devtool','test')")
+  db.exec(`CREATE TABLE orders (id, address, status, payment_provider, payment_network, amount_zat, code);
+    CREATE TABLE payments (order_id, txid, pool, output_index, zat, height, confirmations, active, match, provider, network, memo TEXT DEFAULT '');
+    INSERT INTO orders VALUES (3,'unit-order-A','pending','devtool','test',2500,'ZB-AAAAAA');`);
+  db.prepare("INSERT INTO payments VALUES (3,?,?,?,?,?,1,1,'address','devtool','test','')")
     .run(note.txid, note.pool, note.index, note.zat, note.height);
   const check = (n = note, remote = { height: note.height }) => verifyPaidOutput(file, note.txid, remote, [n], 204, 1, 'test');
   try {

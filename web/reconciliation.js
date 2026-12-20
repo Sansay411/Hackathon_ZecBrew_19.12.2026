@@ -18,6 +18,15 @@ export function reconciliationExplorerUrl(network, txid, proposed) {
   return proposed === expected ? expected : null;
 }
 
+const POOL_LABEL = Object.freeze({
+  ironwood: 'Ironwood · NU6.3',
+  orchard: 'Orchard',
+  sapling: 'Sapling',
+  transparent: 'Transparent',
+});
+
+export const poolLabel = (pool) => Object.hasOwn(POOL_LABEL, pool) ? POOL_LABEL[pool] : (pool ? String(pool) : '');
+
 export function renderReconciliation(rep, { esc, zecLabel, dateTime }) {
   if (!rep || !Array.isArray(rep.rows)) return '';
   const sim = rep.source === 'mock';
@@ -33,10 +42,11 @@ export function renderReconciliation(rep, { esc, zecLabel, dateTime }) {
     const url = reconciliationExplorerUrl(rep.network, txid, row.explorer_url);
     const title = Object.hasOwn(STATUS, row.status) ? STATUS[row.status] : STATUS.unverified;
     const label = row.code || 'Без заказа';
-    const meta = [Number.isSafeInteger(row.height) && row.height > 0 ? 'Блок ' + row.height : '',
+    const pool = poolLabel(row.pool);
+    const meta = [pool, Number.isSafeInteger(row.height) && row.height > 0 ? 'Блок ' + row.height : '',
       Number.isSafeInteger(row.confirmations) ? 'Подтверждений: ' + row.confirmations : ''].filter(Boolean).join(' · ');
     return '<details class="section" style="margin-bottom:8px"><summary class="cell tap">' +
-      '<span class="body"><b>' + esc(label) + '</b><span class="desc" style="display:block">' + esc(title) + '</span></span>' +
+      '<span class="body"><b>' + esc(label) + '</b><span class="desc" style="display:block">' + esc(title + (pool ? ' · ' + pool : '')) + '</span></span>' +
       '<b class="val num">' + zecLabel(row.zec) + ' ' + unit + '</b></summary>' +
       '<div class="cell"><div class="body"><span class="desc">txid</span><div class="mono">' +
       esc(txid || '—') + '</div><div class="desc" style="white-space:normal;overflow-wrap:anywhere">Memo: ' +
@@ -46,6 +56,6 @@ export function renderReconciliation(rep, { esc, zecLabel, dateTime }) {
   }).join('');
   return '<h2 class="section-title">Сверка с Zcash</h2><p class="section-foot">' + esc(labels.join(' ')) +
     '</p>' + (rows || '<div class="section"><div class="cell hint">Входящих платежей за период нет</div></div>') +
-    (rep.rows.length > 40 ? '<p class="section-foot">Первые 40 позиций; остальные в CSV.</p>' : '') +
+    (rep.rows.length > 40 ? '<p class="section-foot">Первые 40 позиций; остальные в CSV и JSON.</p>' : '') +
     '<p class="section-foot">Для shielded-платежа обозреватель подтверждает транзакцию, но не показывает её защищённые сумму и memo. Эти поля читает касса ключом просмотра.</p>';
 }

@@ -5,7 +5,8 @@ import { svg, iconName, initTelegram } from '/icons.js';
 import { matchTelegramChrome } from '/ui/chrome.js';
 import { configureFullscreen } from '/fullscreen.js';
 import { readCartDraft, writeCartDraft } from '/draft.js';
-import { renderReconciliation } from '/reconciliation.js';
+import { renderReconciliation, poolLabel } from '/reconciliation.js';
+import { createTeam } from '/ui/team.js';
 import { transition, countUp, bump, fly, glide, assembleQR, chime, printReceipt } from '/ui/motion.js';
 
 const tg = await initTelegram();
@@ -25,7 +26,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const SYM = { kzt: '₸', usd: '$', rub: '₽', eur: '€' };
-const money = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ${SYM[state.fiat] || String(state.fiat).toUpperCase()}`;
+const money = (v) => `${(Number(v) || 0).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ${SYM[state.fiat] || String(state.fiat).toUpperCase()}`;
 const zecLabel = (v) => esc(String(v ?? '0')).replace('.', ',');
 const unit = () => state.me?.cafe.network === 'main' ? 'ZEC' : 'TAZ';
 const time = (iso) => new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -86,12 +87,12 @@ if (asRole) {
   sessionStorage.removeItem('zb.bill');
   history.replaceState(null, '', location.pathname + location.hash);
 }
-async function api(path, { method = 'GET', body, raw = false } = {}) {
+async function api(path, { method = 'GET', body, raw = false, signal } = {}) {
   const headers = {};
   if (body) headers['content-type'] = 'application/json';
   if (inTg) headers.authorization = `tma ${tg.initData}`;
   else if (!window.TILL) headers['x-dev-user'] = localStorage.getItem('zb.dev') || '1002'; // local sign-in only
-  const res = await fetch(`${window.TILL || ''}/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(`${window.TILL || ''}/api${path}`, { method, headers, signal, cache: 'no-store', body: body ? JSON.stringify(body) : undefined });
   if (raw && res.ok) return res;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(data.error || `Ошибка ${res.status}`); e.status = res.status; throw e; }
@@ -101,12 +102,14 @@ async function api(path, { method = 'GET', body, raw = false } = {}) {
 // ---------- state ----------
 const state = {
   me: null, role: null, fiat: 'kzt',
-  menu: [], cart: new Map(), cat: 'all', query: '', feature: null,
+  menu: [], menuError: null, cart: new Map(), cat: 'all', query: '', feature: null,
   rate: null, chain: null,
   bill: null, billId: Number(sessionStorage.getItem('zb.bill')) || null,
   orders: [], filter: '', period: 1,
 };
-const timers = { bill: null, tick: null, chain: null };
+const timers = { bill: null, expiry: null, tick: null, chain: null };
+let billSession = null;
+let renderGeneration = 0;
 
 const TABS = {
   menu: { icon: 'cup', label: 'Меню', roles: ['owner', 'barista'] },
@@ -157,6 +160,7 @@ function renderChain() {
 async function loadChain() {
   try { state.chain = await api('/zcash/status'); } catch { state.chain = { lastError: true }; }
   renderChain();
+  if (state.chain?.lastError || state.chain?.paymentReady === false) hidePayment(billSession);
   if (route().tab === 'zcash') updateZcashLive();
 }
 async function loadRate() {
@@ -172,9 +176,15 @@ function go(hash) { if (location.hash !== hash) location.hash = hash; else rende
 window.addEventListener('hashchange', render);
 window.addEventListener('scroll', () => document.body.classList.toggle('scrolled', window.scrollY > 8), { passive: true });
 
-function stopBillTimers() { clearInterval(timers.bill); clearInterval(timers.tick); timers.bill = timers.tick = null; }
+function stopBillTimers() {
+  billSession?.controller?.abort();
+  billSession = null;
+  clearTimeout(timers.bill); clearTimeout(timers.expiry); clearInterval(timers.tick);
+  timers.bill = timers.tick = timers.expiry = null;
+}
 let lastTab = '';
 function view(html, tab) {
+  if (state.role && route().tab && tab !== 'auth' && route().tab !== tab) return;
   const v = $('#view');
   const animate = tab !== lastTab && !reduced.matches;
   v.innerHTML = html;
@@ -185,11 +195,13 @@ function view(html, tab) {
 }
 
 async function render() {
+  const generation = ++renderGeneration;
+  stopBillTimers();
   closeSheet(true);
   let { tab, id } = route();
   const allowed = tabs();
-  if (!allowed.includes(tab)) { tab = allowed[0]; history.replaceState(null, '', '#/' + tab); }
-  if (tab !== 'bill') stopBillTimers();
+  const readOnlyBill = tab === 'bill' && id && state.role === 'accountant';
+  if (!readOnlyBill && !allowed.includes(tab)) { tab = allowed[0]; history.replaceState(null, '', '#/' + tab); }
   renderChrome(tab);
   renderCartbar(tab);
   try {
@@ -198,8 +210,9 @@ async function render() {
     else if (tab === 'orders') await renderOrders();
     else if (tab === 'zcash') await renderZcash();
     else if (tab === 'revenue') await renderRevenue();
-    else if (tab === 'manage') await renderManage();
+    else if (tab === 'manage') await (id ? team.renderMember(id) : renderManage());
   } catch (e) {
+    if (generation !== renderGeneration || route().tab !== tab) return;
     view(`<section class="empty"><div class="empty-ico bad">${svg('alert', 30)}</div><h2>Не удалось загрузить</h2><p>${esc(e.message)}</p>
       <button class="btn" onclick="location.reload()">${svg('refresh', 18)} Повторить</button></section>`, tab);
   }
@@ -257,6 +270,10 @@ function drawStage() {
   if (!first) $('.stage-img', el)?.classList.add('swap');
 }
 function renderMenu() {
+  if (state.menuError) {
+    view(`<section class="empty" role="alert"><h2>Меню недоступно</h2><p>${esc(state.menuError.message)}</p><button class="btn" data-retry-menu>Повторить</button></section>`, 'menu');
+    return;
+  }
   view(`<div class="pos">
     <div class="pos-side">
       <section class="stage" id="stage" aria-label="Напиток крупным планом"></section>
@@ -307,6 +324,11 @@ function cartPanel(inSheet = false) {
     <button class="btn primary block" data-checkout ${rateOk ? '' : 'disabled'}>Выставить счёт · ${money(sum)}</button>`;
 }
 function refreshCart() {
+  const control = document.activeElement;
+  const qtyControl = control?.closest('[data-inc],[data-dec]');
+  const qtyKey = qtyControl && ('inc' in qtyControl.dataset ? 'inc' : 'dec');
+  const qtyId = qtyControl?.dataset[qtyKey];
+  const focusZone = qtyControl?.closest('#sheet, #grid, #cart');
   drawStage();
   const aside = $('#cart');
   if (aside) {
@@ -317,6 +339,13 @@ function refreshCart() {
   if ($('#grid')) {
     for (const el of $$('.card', $('#grid'))) {
       const m = state.menu.find((x) => x.id === Number(el.dataset.item));
+      if (!m) continue;
+      const q = state.cart.get(m.id) || 0;
+      if (Boolean(q) === el.classList.contains('in')) {
+        const qty = $('.card-act .num', el);
+        if (qty && qty.textContent !== String(q)) qty.textContent = String(q);
+        continue;
+      }
       const fresh = document.createElement('div');
       fresh.innerHTML = cardHtml(m, 0);
       const next = fresh.firstElementChild;
@@ -327,6 +356,11 @@ function refreshCart() {
   const sheetCart = $('#sheet .pos-cart');
   if (sheetCart) sheetCart.innerHTML = cartPanel(true);
   renderCartbar(route().tab || 'menu');
+  if (qtyControl && !qtyControl.isConnected && focusZone?.isConnected) {
+    (focusZone.querySelector(`[data-${qtyKey}="${Number(qtyId)}"]`) ||
+      focusZone.querySelector(`[data-inc="${Number(qtyId)}"]`) ||
+      focusZone.querySelector('button:not([disabled])'))?.focus({ preventScroll: true });
+  }
   const sum = cartSum();
   if (sum !== shownSum) for (const el of $$('.tk-sum b, .cb-sum')) countUp(el, shownSum, 450);
   if (bumped) bump($('.cb-count'));
@@ -349,17 +383,51 @@ function flyToCart(img) {
   fly(img, wide ? $('#cart') : $('#cartbar .cartbar'));
 }
 
+let checkoutBusy = false;
+const checkoutAttempts = new Map();
+function staffAttempt(items) {
+  const slot = 'zecbrew.staff-checkout.v1.' + state.me.user.id;
+  const fingerprint = JSON.stringify(items);
+  let record = checkoutAttempts.get(slot);
+  // The draft outlives an individual tab/WebView; its outstanding attempt must too.
+  try { record ??= JSON.parse(localStorage.getItem(slot)); } catch {}
+  try { record ??= JSON.parse(sessionStorage.getItem(slot)); } catch {}
+  if (record?.fingerprint !== fingerprint || !/^[a-zA-Z0-9_-]{16,128}$/.test(record?.id || '')
+      || !Number.isFinite(record.started) || Date.now() - record.started > 6 * 60 * 60 * 1000) {
+    // getRandomValues works in embedded WebViews even when randomUUID is unavailable.
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+    record = { id, fingerprint, started: Date.now() };
+    try { localStorage.setItem(slot, JSON.stringify(record)); } catch {}
+    try { sessionStorage.setItem(slot, JSON.stringify(record)); } catch {}
+  }
+  checkoutAttempts.set(slot, record);
+  return { id: record.id, finish() {
+    checkoutAttempts.delete(slot);
+    for (const storageName of ['localStorage','sessionStorage']) try {
+      const store = window[storageName];
+      if (JSON.parse(store.getItem(slot))?.id === record.id) store.removeItem(slot);
+    } catch {}
+  } };
+}
 async function checkout(btn) {
-  if (!cartCount()) return;
+  if (!cartCount() || checkoutBusy) return;
+  checkoutBusy = true;
   btn.disabled = true;
   btn.innerHTML = '<span class="spin"></span> Создаём счёт…';
   try {
-    const order = await api('/orders', { method: 'POST', body: { items: [...state.cart].map(([id, qty]) => ({ id, qty })) } });
-    state.cart.clear();
+    const items = [...state.cart].sort(([a], [b]) => a - b).map(([id, qty]) => ({ id, qty }));
+    const attempt = staffAttempt(items);
+    const order = await api('/orders', { method: 'POST', body: { items, request_id: attempt.id } });
+    if (!Number.isSafeInteger(order.id) || order.id <= 0) throw new Error('Нет номера счёта. Повторите запрос.');
+    for (const { id, qty } of items) {
+      const rest = (state.cart.get(id) || 0) - qty;
+      if (rest > 0) state.cart.set(id, rest); else state.cart.delete(id);
+    }
     saveCart();
+    attempt.finish();
     state.bill = order;
     state.billId = order.id;
-    sessionStorage.setItem('zb.bill', order.id);
+    try { sessionStorage.setItem('zb.bill', order.id); } catch {}
     haptic('ok');
     closeSheet(true);
     go('#/bill/' + order.id);
@@ -368,23 +436,33 @@ async function checkout(btn) {
     btn.textContent = 'Выставить счёт';
     toast(e.message, 'bad');
     haptic('err');
-  }
+  } finally { checkoutBusy = false; }
 }
 
 // ---------- product sheet ----------
+let sheetOpener = null;
 function openSheet(html, cls = '') {
   const s = $('#sheet');
+  if (s.hidden || !s.contains(document.activeElement)) sheetOpener = document.activeElement;
+  s.onclick = null;
+  s.inert = false;
   s.className = cls;
-  s.innerHTML = `<div class="scrim" data-close></div><div class="sheet-card" role="dialog" aria-modal="true">${html}</div>`;
+  s.innerHTML = `<div class="scrim" data-close></div><div class="sheet-card" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+  const dialog = $('.sheet-card', s);
+  dialog.setAttribute('aria-label', dialog.querySelector('h1,h2,h3')?.textContent || 'Детали');
   s.hidden = false;
   document.body.classList.add('locked');
   requestAnimationFrame(() => s.classList.add('open'));
   if (inTg) { tg.BackButton.show(); }
-  $('.sheet-card [autofocus], .sheet-card button', s)?.focus({ preventScroll: true });
+  ($('.sheet-card [autofocus], .sheet-card button', s) || dialog).focus({ preventScroll: true });
 }
 function closeSheet(instant = false) {
   const s = $('#sheet');
   if (s.hidden) return;
+  s.inert = true;
+  if (sheetOpener?.isConnected) sheetOpener.focus({ preventScroll: true });
+  else $('#view')?.focus({ preventScroll: true });
+  sheetOpener = null;
   document.body.classList.remove('locked');
   if (inTg) tg.BackButton.hide();
   if (instant || reduced.matches) { s.hidden = true; s.innerHTML = ''; s.classList.remove('open'); return; }
@@ -392,7 +470,17 @@ function closeSheet(instant = false) {
   setTimeout(() => { if (!s.classList.contains('open')) { s.hidden = true; s.innerHTML = ''; } }, 320);
 }
 if (tg) tg.BackButton.onClick(() => closeSheet());
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('keydown', (e) => {
+  const s = $('#sheet');
+  if (s.hidden || s.inert) return;
+  if (e.key === 'Escape') { e.preventDefault(); return closeSheet(); }
+  if (e.key !== 'Tab') return;
+  const focusable = [...s.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]')].filter(el => el.getClientRects().length);
+  if (!focusable.length) { e.preventDefault(); return $('.sheet-card', s)?.focus(); }
+  const first = focusable[0], last = focusable.at(-1);
+  if (e.shiftKey && (document.activeElement === first || !focusable.includes(document.activeElement))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (document.activeElement === last || !focusable.includes(document.activeElement))) { e.preventDefault(); first.focus(); }
+});
 
 function openProduct(id) {
   const m = state.menu.find((x) => x.id === id);
@@ -449,7 +537,7 @@ function openProduct(id) {
 const PHASE = {
   awaiting: { cls: 'idle', title: 'Сканируйте и платите', note: '' },
   underpaid: { cls: 'warn', title: 'Получено частично', note: 'Сумма меньше счёта. QR уже обновлён на остаток.' },
-  confirming: { cls: 'ok', title: 'Оплата получена', note: 'Сеть подтвердит её в ближайшем блоке. Повторно платить не нужно.' },
+  confirming: { cls: 'info', title: 'Ждём подтверждения сети', note: 'Перевод замечен. Повторно платить не нужно. Чек появится после подтверждения.' },
   paid: { cls: 'ok', title: 'Оплачено', note: '' },
   paid_late: { cls: 'ok', title: 'Оплачено после срока', note: 'Платёж подтверждён в сети, но пришёл после истечения счёта. Помечен для бухгалтера.' },
   expired: { cls: 'mute', title: 'Срок счёта истёк', note: 'Перевод не поступил. Выставьте новый счёт.' },
@@ -458,9 +546,12 @@ const PHASE = {
   cancelled_paid: { cls: 'warn', title: 'Отменён, но платёж есть', note: 'Нужен возврат вручную: отправитель shielded-платежа не виден.' },
 };
 const minConfOf = (o) => (o.payments?.length ? Math.min(...o.payments.map((p) => p.confirmations || 0)) : 0);
-// The payment is in the network: the screen celebrates at once, revenue waits for a block.
-const arrived = (o) => o?.status === 'paid' || (o?.status === 'pending' && o.phase === 'confirming');
-const sig = (o) => [o.status, o.phase, o.seen_zat, o.remaining_zat, ...(o.payments || []).map((p) => `${p.txid}:${p.confirmations}`)].join('|');
+const settled = (o) => o?.status === 'paid';
+const payableNow = (o) => o.status === 'pending' && ['awaiting', 'underpaid'].includes(o.phase)
+  && o.payment_ready === true && Date.parse(o.expires_at) > Date.now()
+  && typeof o.payment_uri === 'string' && o.payment_uri.startsWith('zcash:') && Boolean(o.qr);
+const sig = (o) => [o.id, o.status, o.phase, o.payment_ready, payableNow(o), o.payment_uri,
+  o.expires_at, o.seen_zat, o.remaining_zat, ...(o.payments || []).map((p) => `${p.txid}:${p.confirmations}`)].join('|');
 
 function notesHtml(o) {
   if (!o.payments?.length) return '';
@@ -489,18 +580,18 @@ function billHtml(o, canAct) {
   const ph = PHASE[o.phase] || PHASE.awaiting;
   const open = o.status === 'pending';
   const alive = Date.parse(o.expires_at) > Date.now();
-  const payable = open && o.phase !== 'confirming' && alive
-    && o.payment_ready !== false && typeof o.payment_uri === 'string' && o.payment_uri.startsWith('zcash:') && Boolean(o.qr);
+  const payable = canAct && payableNow(o);
   const syncing = open && o.phase !== 'confirming' && !payable && alive;
   const cd = countdown(o);
-  const done = arrived(o);
+  const done = settled(o);
   const left = o.phase === 'underpaid' ? o.remaining_zec : o.amount_zec;
-  const title = syncing ? 'Готовим QR-код' : ph.title;
-  const note = syncing ? 'Пока не отправляйте платёж.' : ph.note;
+  const expiredHere = open && !alive && o.phase !== 'confirming';
+  const title = expiredHere ? 'Срок оплаты истёк' : syncing ? (canAct ? 'QR-код недоступен' : 'Ожидаем перевод') : ph.title;
+  const note = expiredHere ? 'Не отправляйте перевод. Проверяем итоговый статус.' : syncing ? (canAct ? 'Пока не отправляйте платёж. Проверяем связь с кассой.' : '') : ph.note;
   const sum = `${zecLabel(done ? (o.seen_zec || o.amount_zec) : left)}<small>${unit()}</small>`;
   const fiat = money(o.phase === 'underpaid' ? o.remaining_fiat : o.total_fiat);
   const main = !canAct ? ''
-    : open && !done ? `<button class="btn primary block" data-guest="${o.id}">Показать гостю</button>`
+    : open && !done ? (payable ? `<button class="btn primary block" data-guest="${o.id}">Показать гостю</button>` : '')
     : `<a class="btn primary block" href="#/menu">Новый заказ</a>`;
   const links = [
     payable ? `<a href="${esc(o.payment_uri)}" data-wallet>${svg('wallet', 17)} Кошелёк</a>` : '',
@@ -514,21 +605,25 @@ function billHtml(o, canAct) {
       <div class="kv"><span>Действует до</span><b class="num">${time(o.expires_at)}</b></div>
       ${notesHtml(o)}
     </details>`;
-  const wrap = (inner) => `<div class="bill ${ph.cls}" data-phase="${esc(o.phase)}" data-sig="${esc(sig(o))}">${inner}</div>`;
+  const wrap = (inner) => `<div class="bill ${ph.cls}" data-phase="${esc(o.phase)}">${inner}</div>`;
 
   if (done) {
-    const tx = o.payments?.[0]?.txid;
+    const firstPay = o.payments?.[0];
+    const tx = firstPay?.txid;
+    const pool = poolLabel(firstPay?.pool);
     return wrap(`<section class="pay won">
-      <div class="won-bar"><a class="round" href="#/menu" aria-label="Закрыть">${svg('close', 20)}</a></div>
+      <div class="won-bar"><a class="round" href="${canAct ? '#/menu' : '#/orders'}" aria-label="Закрыть">${svg('close', 20)}</a></div>
       <div class="check-mark"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30"/><path d="M20.5 33.5l8 8 15.5-17"/></svg></div>
       <header class="pay-head"><h2>${title}</h2><div class="amount num">${sum}</div><p class="fiat num">${fiat}</p></header>
       <div class="pay-foot">
         ${printer(`<div class="tk-body">${itemsHtml(o)}</div>
           <div class="tk-total"><span>Итого</span><div class="tk-sum"><b class="num">${money(o.total_fiat)}</b></div></div>
           <div class="tk-meta num"><span>Заказ ${esc(o.code)}</span><span>${dateTime(o.paid_at || o.created_at)}</span></div>
+          ${pool ? `<div class="tk-meta num"><span>Пул</span><b>${esc(pool)}${firstPay.height ? ' · блок ' + firstPay.height : ''}</b></div>` : ''}
           ${tx ? `<div class="tk-meta num"><span>Транзакция</span><button class="mono link" data-copy="${esc(tx)}" data-label="txid скопирован">${esc(short(tx, 8, 8))}</button></div>` : ''}`)}
         ${note ? `<p class="ph-note">${note}</p>` : ''}
         ${main}
+        ${['owner', 'accountant'].includes(state.role) ? `<button class="btn" data-csv="/report/proof.json?order_id=${Number(o.id)}">${svg('download', 18)} Доказательство по этому чеку · JSON</button>` : ''}
         ${details(false)}
       </div>
     </section>`);
@@ -552,7 +647,7 @@ function billHtml(o, canAct) {
       <div class="pay-panel">
         <header class="pay-head">
           ${dots(3)}
-          <div class="flow-head"><a class="back" href="#/menu" aria-label="Назад в меню">${svg('back', 22)}</a><h2>Оплата</h2></div>
+          <div class="flow-head"><a class="back" href="${canAct ? '#/menu' : '#/orders'}" aria-label="Назад">${svg('back', 22)}</a><h2>Оплата</h2></div>
         </header>
         <div class="pay-foot">
           ${printer(`<div class="tk-body">${itemsHtml(o)}</div>
@@ -571,67 +666,109 @@ function billHtml(o, canAct) {
     </section>`);
 }
 
-async function renderBill(id) {
-  const canAct = ['owner', 'barista'].includes(state.role);
-  id = id || state.billId;
+const pollDelay = 1200;
+const billFreshMs = 5000;
+const timeoutBillMs = 5000;
+function currentBill(s) {
+  const r = route();
+  return s && s === billSession && r.tab === 'bill' && r.id === s.routeId;
+}
+function scheduleBill(s, delay = pollDelay) {
+  clearTimeout(timers.bill);
+  if (currentBill(s) && !document.hidden) timers.bill = setTimeout(() => pollBill(s), delay);
+}
+function hidePayment(s) {
+  if (!currentBill(s) || !s.order || s.order.status !== 'pending') return;
+  s.freshUntil = 0;
+  paintBill(s, { ...s.order, payment_ready: false, payment_uri: null, qr: null, qr_art: null });
+}
+function paintBill(s, o) {
+  if (!currentBill(s)) return;
+  const previous = s.order;
+  s.order = o;
+  state.bill = o;
+  const old = $('.bill');
+  const signature = sig(o);
+  if (old && s.signature === signature) return;
+  s.signature = signature;
+  const scroll = window.scrollY;
+  const oldQr = old && $('.qr-frame img', old)?.getAttribute('src');
+  view(billHtml(o, ['owner','barista'].includes(state.role)), 'bill');
+  if (old) window.scrollTo({ top: scroll });
+  renderChrome(state.role === 'accountant' ? 'orders' : 'bill');
+  const bill = $('.bill');
+  if (old) bill?.classList.add('static');
+  if (!previous) animateBill(o);
+  else {
+    const qr = $('.qr-frame img');
+    if (qr && qr.getAttribute('src') !== oldQr) assembleQR(qr);
+    if (previous.phase !== o.phase) announce(`${o.code}: ${(PHASE[o.phase] || PHASE.awaiting).title}`);
+  }
+  if (settled(o) && !settled(previous)) {
+    if (previous) { haptic('ok'); chime(); }
+    printReceipt(bill, 160);
+    if (state.billId === o.id) {
+      state.billId = null;
+      try { sessionStorage.removeItem('zb.bill'); } catch {}
+    }
+  }
+}
+async function renderBill(routeId) {
+  const id = routeId || state.billId;
+  const s = billSession = { routeId, id, order: null, freshUntil: 0, busy: false };
+  // Never keep the previous invoice visible while resolving a new route.
+  view('<section class="empty" role="status"><p>Загружаем счёт…</p></section>', 'bill');
   if (!id) {
     const pending = await api('/orders?status=pending&limit=20');
+    if (!currentBill(s)) return;
     view(`<section class="empty"><div class="empty-ico">${svg('qr', 30)}</div><h2>Открытого счёта нет</h2>
-      <p>Соберите заказ в меню.</p>
-      <a class="btn primary" href="#/menu">${svg('cup', 18)} Перейти в меню</a></section>
+      <p>Соберите заказ в меню.</p><a class="btn primary" href="#/menu">${svg('cup', 18)} Перейти в меню</a></section>
       ${pending.length ? `<section class="list-wrap"><h2 class="section-t">Ожидают оплаты</h2><ul class="orders">${pending.map(orderRow).join('')}</ul></section>` : ''}`, 'bill');
     return;
   }
-  const o = await api('/orders/' + id);
-  state.bill = o;
-  if (o.status === 'pending') { state.billId = o.id; sessionStorage.setItem('zb.bill', o.id); }
-  view(billHtml(o, canAct), 'bill');
-  renderChrome('bill');
-  animateBill(o);
-  printReceipt($('.bill'), 160);
-  stopBillTimers();
-  if (o.status === 'pending') {
-    timers.bill = setInterval(() => pollBill(o.id), 1200);
-    timers.tick = setInterval(tickBill, 1000);
+  timers.tick = setInterval(() => tickBill(s), 500);
+  await pollBill(s);
+}
+async function pollBill(s) {
+  if (!currentBill(s) || !s.id || s.busy || document.hidden) return;
+  s.busy = true;
+  const controller = s.controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutBillMs);
+  try {
+    const o = await api('/orders/' + s.id, { signal: controller.signal });
+    if (!currentBill(s) || controller.signal.aborted || document.hidden) return;
+    if (o.id !== s.id) throw new Error('Касса вернула другой счёт');
+    if (o.status === 'pending' && state.role !== 'accountant') {
+      state.billId = o.id;
+      try { sessionStorage.setItem('zb.bill', o.id); } catch {}
+    }
+    s.freshUntil = Date.now() + billFreshMs;
+    paintBill(s, o);
+    clearTimeout(timers.expiry);
+    if (payableNow(o)) {
+      const stopAt = Math.min(s.freshUntil, Date.parse(o.expires_at));
+      timers.expiry = setTimeout(() => hidePayment(s), Math.max(0, stopAt - Date.now()));
+    }
+  } catch (err) {
+    if (!currentBill(s) || document.hidden) return;
+    if (s.order) hidePayment(s);
+    else view(`<section class="empty" role="status"><h2>Счёт недоступен</h2><p>${esc(err.message)}</p><button class="btn" data-retry-bill>Повторить</button></section>`, 'bill');
+  } finally {
+    clearTimeout(timeout);
+    s.busy = false;
+    if (currentBill(s)) {
+      if (!s.order || s.order.status === 'pending') scheduleBill(s, s.order ? pollDelay : 4000);
+      else if (s.order.status === 'expired' || settled(s.order)) scheduleBill(s, 10000); // Late arrivals and revised confirmations.
+      else { clearInterval(timers.tick); clearTimeout(timers.expiry); }
+    }
   }
 }
-async function pollBill(id) {
-  if (route().tab !== 'bill' || document.hidden) return;
-  let o;
-  try { o = await api('/orders/' + id); } catch { return; }
-  const prev = state.bill;
-  state.bill = o;
-  const el = $('.bill');
-  if (!el || el.dataset.sig === sig(o)) return;
-  const wasPaid = arrived(prev);
-  const scroll = window.scrollY;
-  const before = { qr: $('.qr-frame img', el)?.src, phase: el.dataset.phase };
-  view(billHtml(o, ['owner', 'barista'].includes(state.role)), 'bill');
-  window.scrollTo({ top: scroll });
-  renderChrome('bill');
-  $('.bill').classList.add('static'); // a status update must not replay the entrance
-  if (before.phase !== o.phase) $('.pay-visual')?.classList.add('turn');
-  const qr = $('.qr-frame img');
-  if (qr && qr.src !== before.qr) assembleQR(qr);
-  const ph = PHASE[o.phase] || PHASE.awaiting;
-  announce(`${o.code}: ${ph.title}`);
-  if (arrived(o) && !wasPaid) {
-    haptic('ok');
-    chime();
-    printReceipt($('.bill'), 420);
-    countUp($('.pay .amount'), 0, 900);
-    sessionStorage.removeItem('zb.bill');
-    state.billId = null;
-  } else if (o.phase === 'underpaid') haptic('soft');
-  if (o.status !== 'pending') stopBillTimers();
-}
-function tickBill() {
-  const o = state.bill;
-  if (!o || o.status !== 'pending') return;
-  const cd = countdown(o);
+function tickBill(s) {
+  if (!currentBill(s) || !s.order || s.order.status !== 'pending') return;
+  const cd = countdown(s.order);
   for (const el of $$('[data-cd]')) el.textContent = cd.text;
   $('.timer')?.style.setProperty('--f', cd.frac.toFixed(3));
-  if (cd.frac <= 0) pollBill(o.id);
+  if (Date.now() >= s.freshUntil || cd.frac <= 0) hidePayment(s);
 }
 // ---------- orders ----------
 const FILTERS = [['', 'Все'], ['pending', 'Ожидают'], ['paid', 'Оплачены'], ['expired', 'Истекли'], ['cancelled', 'Отменены']];
@@ -677,7 +814,8 @@ async function renderZcash() {
   await loadChain();
   const books = ['owner', 'accountant'].includes(state.role);
   const key = { configured: state.chain?.viewingKey === true };
-  const pays = books ? await api('/payments?limit=12').catch(() => []) : [];
+  let pays = [], paysError = false;
+  if (books) try { pays = await api('/payments?limit=12'); } catch { paysError = true; }
   const r = state.rate || {};
   view(`<header class="page-head"><h1 class="display">Zcash</h1></header>
     <section id="zlive">${zcashLiveHtml()}</section>
@@ -689,9 +827,9 @@ async function renderZcash() {
     ${books ? `<section class="panel"><h3 class="panel-t">${svg('node', 18)} Последние входящие ноты</h3>
       ${pays.length ? `<ul class="notes">${pays.map((p) => `<li><div class="note-top"><b class="num">${zecLabel(p.zec)} ${unit()}</b><span class="pill ${p.order_id ? 'ok' : 'warn'}">${p.code ? esc(p.code) : 'без заказа'}</span></div>
         <div class="kv"><span>txid</span><button class="mono link" data-copy="${esc(p.txid)}" data-label="txid скопирован">${esc(short(p.txid, 12, 10))}</button></div>
-        <div class="kv"><span>Блок · подтверждений</span><b class="num">${p.height || 'мемпул'} · ${p.confirmations}</b></div>
+        <div class="kv"><span>Блок · подтверждений</span><b class="num">${p.height || 'мемпул'} · ${p.confirmations}${poolLabel(p.pool) ? ' · ' + esc(poolLabel(p.pool)) : ''}</b></div>
         ${explorer(p.txid) ? `<a class="ext" href="${explorer(p.txid)}" target="_blank" rel="noopener noreferrer" data-ext>${svg('external', 15)} Обозреватель</a>` : ''}</li>`).join('')}</ul>`
-        : '<p class="fine">Пока нет платежей.</p>'}</section>` : ''}`, 'zcash');
+        : paysError ? '<p class="fine" role="alert">Не удалось загрузить платежи.</p><button class="btn" data-retry-payments>Повторить</button>' : '<p class="fine">Пока нет платежей.</p>'}</section>` : ''}`, 'zcash');
 }
 
 // ---------- revenue ----------
@@ -706,7 +844,7 @@ async function renderRevenue() {
     <div class="chips">${PERIODS.map(([d, l]) => `<button class="chip${state.period === d ? ' on' : ''}" data-period="${d}">${l}</button>`).join('')}</div></header>
     <div class="kpis">
       <div class="kpi hero"><small>Выручка</small><b class="num">${money(s.fiat)}</b><span>только подтверждённые в сети</span></div>
-      <div class="kpi"><small>Получено</small><b class="num">${zecLabel(s.zec)} ${unit()}</b><span>по нотам кошелька</span></div>
+      <div class="kpi"><small>Получено за период</small><b class="num">${s.receipts_zec == null ? '—' : zecLabel(s.receipts_zec)} ${unit()}</b><span>по подтверждённым привязанным выходам за период</span></div>
       <div class="kpi"><small>Заказов</small><b class="num">${s.orders}</b><span>средний чек ${money(avg)}</span></div>
       <div class="kpi ${s.fx_diff < 0 ? 'bad' : ''}"><small>Курсовая разница</small><b class="num">${s.fx_diff > 0 ? '+' : ''}${money(s.fx_diff)}</b><span>курс оплаты против курса счёта</span></div>
     </div>
@@ -734,35 +872,39 @@ async function downloadCsv(path) {
     const blob = await res.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = path.includes('reconciliation') ? 'zecbrew-reconciliation.csv' : 'zecbrew-report.csv';
+    a.download = path.includes('proof.json') ? 'zecbrew-proof.json'
+      : path.includes('reconciliation') ? 'zecbrew-reconciliation.csv' : 'zecbrew-report.csv';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   } catch (e) { toast(e.message, 'bad'); }
 }
 
 // ---------- manage ----------
+const team = createTeam({
+  api, esc, money, toast, copy, view, openSheet, closeSheet, dateTime, plural, haptic,
+  refresh: () => renderManage(),
+  share: (url, text) => {
+    const link = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+    if (inTg && tg.openTelegramLink) tg.openTelegramLink(link);
+    else window.open(link, '_blank', 'noopener,noreferrer');
+  },
+});
 async function renderManage() {
-  const [menu, staff, screen] = await Promise.all([api('/menu?all=1'), api('/staff'), api('/display')]);
+  const [menu, members, guests, screen] = await Promise.all([api('/menu?all=1'), api('/team'), api('/guests'), api('/display')]);
   view(`<header class="page-head"><h1 class="display">Управление</h1></header>
     <section class="panel"><h3 class="panel-t">${svg('cup', 18)} Меню и стоп-лист</h3>
       <ul class="mgr">${menu.map((m) => `<li class="${m.active ? '' : 'off'}"><span class="studio">${photo(m, 'ph')}</span>
         <b>${esc(m.name)}<small>${esc(m.category)}</small></b>
-        <label class="price"><input type="number" inputmode="decimal" min="1" value="${m.price_fiat}" data-price="${m.id}" aria-label="Цена ${esc(m.name)}" /><span>${SYM[state.fiat] || ''}</span></label>
+        <label class="price"><input type="number" inputmode="decimal" min="0.01" step="0.01" value="${m.price_fiat}" data-price="${m.id}" aria-label="Цена ${esc(m.name)}" /><span>${SYM[state.fiat] || ''}</span></label>
         <label class="switch" title="В продаже"><input type="checkbox" data-active="${m.id}" ${m.active ? 'checked' : ''} /><i></i><span class="sr">В продаже</span></label></li>`).join('')}</ul></section>
     <div class="two">
-      <section class="panel"><h3 class="panel-t">${svg('users', 18)} Команда</h3>
-        <ul class="staff">${staff.map((s) => `<li><span class="avatar">${esc((s.name || '?').slice(0, 1))}</span><b>${esc(s.name || 'ID ' + s.tg_id)}<small class="num">${ROLE[s.role] || s.role} · ${s.tg_id}</small></b>
-          ${s.fixed ? '<span class="pill mute">закреплён</span>' : `<button class="icon-btn" data-unstaff="${s.tg_id}" aria-label="Удалить">${svg('trash', 17)}</button>`}</li>`).join('')}</ul>
-        <form class="add-staff" data-staffform>
-          <input name="tg_id" inputmode="numeric" placeholder="Telegram ID" required pattern="[1-9][0-9]{0,15}" />
-          <input name="name" placeholder="Имя" maxlength="80" />
-          <select name="role"><option value="barista">Бариста</option><option value="accountant">Бухгалтер</option><option value="owner">Владелец</option></select>
-          <button class="btn">${svg('plus', 18)} Добавить</button>
-        </form></section>
+      ${team.teamPanel(members)}
+      ${team.guestsPanel(guests)}
       <section class="panel"><h3 class="panel-t">${svg('monitor', 18)} Экраны гостя</h3>
         <div class="screen-qr"><img src="${screen.order_qr}" alt="QR самозаказа для столика" width="160" height="160" />
           <div><b>QR для столика</b>
-          <button class="ghost sm" data-copy="${esc(screen.order_url)}" data-label="Ссылка скопирована">${svg('copy', 15)} Ссылка самозаказа</button></div></div>
+          <button class="ghost sm" data-copy="${esc(screen.order_url)}" data-label="Ссылка скопирована">${svg('copy', 15)} Ссылка самозаказа</button>
+          ${screen.table_link ? `<button class="ghost sm" data-copy="${esc(screen.table_link)}" data-label="Ссылка скопирована">${svg('copy', 15)} Для Telegram</button>` : ''}</div></div>
         <div class="kv"><span>Экран у кассы</span><button class="ghost sm" data-openurl="${esc(screen.display_url)}">${svg('external', 15)} Открыть</button></div>
         <button class="btn danger sm" data-rotate>${svg('refresh', 16)} Сменить ссылки экранов</button>
       </section>
@@ -774,6 +916,18 @@ document.addEventListener('click', async (e) => {
   const t = e.target;
   const el = (s) => t.closest(s);
   let b;
+  if (el('[data-retry-bill]')) return pollBill(billSession);
+  if (el('[data-retry-payments]')) return render();
+  if (el('[data-retry-menu]')) {
+    try { await loadMenu(); restoreDraft(); } catch { /* render the retry state */ }
+    return render();
+  }
+  if (el('.bill [data-wallet], .bill .pay-links [data-copy], .bill [data-guest], .bill .amount[data-copy]')) {
+    const s = billSession;
+    if (!currentBill(s) || !s.order || s.freshUntil <= Date.now() || !payableNow(s.order)) {
+      e.preventDefault(); hidePayment(s); toast('Сначала обновим состояние счёта.'); return;
+    }
+  }
   if ((b = el('[data-inc]'))) {
     const id = Number(b.dataset.inc);
     const card = b.closest('.card');
@@ -809,10 +963,6 @@ document.addEventListener('click', async (e) => {
     try { await api(`/orders/${b.dataset.cancel}/cancel`, { method: 'POST' }); sessionStorage.removeItem('zb.bill'); state.billId = null; toast('Счёт отменён'); render(); } catch (err) { toast(err.message, 'bad'); }
     return;
   }
-  if ((b = el('[data-unstaff]'))) {
-    try { await api('/staff/' + b.dataset.unstaff, { method: 'DELETE' }); renderManage(); } catch (err) { toast(err.message, 'bad'); }
-    return;
-  }
   if (el('[data-rotate]')) {
     if (!confirm('Старые ссылки и QR столиков перестанут работать. Продолжить?')) return;
     try { await api('/display/rotate', { method: 'POST' }); toast('Ссылки обновлены'); renderManage(); } catch (err) { toast(err.message, 'bad'); }
@@ -828,27 +978,35 @@ document.addEventListener('change', async (e) => {
     if (t.dataset.active) { await api('/menu/' + t.dataset.active, { method: 'PUT', body: { active: t.checked } }); t.closest('li').classList.toggle('off', !t.checked); toast(t.checked ? 'Снова в продаже' : 'В стоп-листе'); await loadMenu(); }
   } catch (err) { toast(err.message, 'bad'); }
 });
-document.addEventListener('submit', async (e) => {
-  if (!e.target.matches('[data-staffform]')) return;
-  e.preventDefault();
-  const f = new FormData(e.target);
-  try {
-    await api('/staff', { method: 'POST', body: { tg_id: Number(f.get('tg_id')), name: String(f.get('name') || ''), role: f.get('role') } });
-    toast('Сотрудник добавлен');
-    renderManage();
-  } catch (err) { toast(err.message, 'bad'); }
+function suspendBill() {
+  const s = billSession;
+  if (!s || !currentBill(s)) return;
+  clearTimeout(timers.bill); clearTimeout(timers.expiry); s.controller?.abort(); hidePayment(s);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return suspendBill();
+  loadChain();
+  if (currentBill(billSession)) pollBill(billSession);
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadChain(); if (state.bill?.status === 'pending' && route().tab === 'bill') pollBill(state.bill.id); } });
+window.addEventListener('offline', suspendBill);
+window.addEventListener('pagehide', suspendBill);
+window.addEventListener('pageshow', (e) => { if (e.persisted && currentBill(billSession)) pollBill(billSession); });
 
 // ---------- boot ----------
 async function loadMenu() {
   if (!['owner', 'barista'].includes(state.role)) return;
-  state.menu = await api('/menu');
+  try { state.menu = await api('/menu'); state.menuError = null; }
+  catch (e) { state.menuError = e; throw e; }
 }
+function restoreDraft() { if (state.menu.length) state.cart = readCartDraft(state.me.user.id, state.menu); }
 async function boot() {
   try {
     state.me = await api('/me');
   } catch (e) {
+    if (e.status !== 401 && e.status !== 403) {
+      view(`<section class="empty" role="alert"><h2>Касса недоступна</h2><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Повторить</button></section>`, 'auth');
+      return;
+    }
     view(`<section class="empty"><div class="empty-ico">${svg('lock', 30)}</div><h2>Откройте кассу из Telegram</h2><p>${esc(e.message)}</p></section>`, 'auth');
     return;
   }
@@ -860,8 +1018,8 @@ async function boot() {
       <p>Попросите владельца добавить ваш Telegram ID: <b class="mono">${esc(state.me.user.id)}</b></p></section>`, 'auth');
     return;
   }
-  await Promise.all([loadMenu(), loadRate(), loadChain()]);
-  if (state.menu.length) state.cart = readCartDraft(state.me.user.id, state.menu);
+  await Promise.allSettled([loadMenu(), loadRate(), loadChain()]);
+  restoreDraft();
   timers.chain = setInterval(loadChain, 10_000);
   setInterval(loadRate, 60_000);
   render();

@@ -20,7 +20,7 @@ function shop(t, { db = openDb(), provider = 'devtool', network = 'test', ufvk =
   let watcher;
   const cafe = new CafeService({
     db, config, rates: { get: async () => ({ rate: 100_000, source: 'fixed' }) },
-    paymentReady: guarded ? () => watcher.readyForPayment() : undefined,
+    paymentReady: guarded ? () => watcher.readyForPayment() : () => true, // isolated ledger fixtures supply a healthy scanner
     allocator: allocator ?? { async next() { return 'utest1fixture' + (++i); } },
   });
   const reader = { name: provider, received: async () => [] };
@@ -240,7 +240,9 @@ test('бухгалтер: неподтверждённая, пропавшая, 
 
 test('mock и RPC не получают метку UFVK или ссылку на мнимую транзакцию', async (t) => {
   for (const provider of ['mock', 'rpc']) {
-    const { cafe } = shop(t, { provider });
+    const { cafe, watcher } = shop(t, { provider, guarded: true });
+    if (provider === 'rpc') await assert.rejects(cafe.createOrder(invoice), { status: 503 });
+    await watcher.tick();
     const a = await cafe.createOrder(invoice);
     cafe.ingestPayments([output(a, { memo: a.memo })]);
     const rep = cafe.report(period).reconciliation;

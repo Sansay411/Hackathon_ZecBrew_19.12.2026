@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { touchStaff } from './services/team.js';
 
 /**
  * Проверка initData Telegram Mini App.
@@ -79,6 +80,7 @@ export function authMiddleware({ cafe, config }) {
     req.user = user;
     const fixture = config.devAuth && devStaff.find((s) => s.tg_id === user.id);
     req.role = fixture?.role ?? cafe.roleOf(user.id);
+    if (req.role && !fixture) touchStaff(cafe, user);
     next();
   };
 }

@@ -46,10 +46,15 @@ export const SOURCES = {
 /** Какие источники отдают цену в USD (их нужно умножить на USD→FIAT). */
 const IN_USD = new Set(['binance', 'kraken']);
 
-export async function usdToFiat(fetchImpl, fiat, timeoutMs) {
-  if (fiat === 'usd') return 1;
+async function fxObservation(fetchImpl, fiat, timeoutMs) {
+  if (fiat === 'usd') return { value: 1, at: null };
   const j = await getJson(fetchImpl, 'https://open.er-api.com/v6/latest/USD', timeoutMs);
-  return positive(j?.rates?.[fiat.toUpperCase()], `USD→${fiat}`);
+  const timestamp = j?.time_last_update_unix;
+  if (timestamp != null && !(Number.isSafeInteger(timestamp) && timestamp > 0)) throw new Error('Некорректное время курса валюты');
+  return { value: positive(j?.rates?.[fiat.toUpperCase()], `USD→${fiat}`), at: timestamp == null ? null : timestamp * 1000 };
+}
+export async function usdToFiat(fetchImpl, fiat, timeoutMs) {
+  return (await fxObservation(fetchImpl, fiat, timeoutMs)).value;
 }
 
 export class RateService {
@@ -58,6 +63,7 @@ export class RateService {
     fixedRate = null,
     refreshMs = 60_000,
     maxAgeMs = 10 * 60_000,
+    fxMaxAgeMs = 24 * 3600_000,
     maxSpreadPct = 3,
     markupPct = 0,
     timeoutMs = 5000,
@@ -66,7 +72,7 @@ export class RateService {
     log = console,
     now = () => Date.now(),
   }) {
-    Object.assign(this, { fiat, fixedRate, refreshMs, maxAgeMs, maxSpreadPct, markupPct, timeoutMs, sources, log, now });
+    Object.assign(this, { fiat, fixedRate, refreshMs, maxAgeMs, fxMaxAgeMs, maxSpreadPct, markupPct, timeoutMs, sources, log, now });
     this.fetch = fetchImpl;
     this.cache = null; // { market, at, sources: {name: value}, dropped: [] }
     this.lastError = null;
@@ -86,13 +92,18 @@ export class RateService {
   }
 
   async fxRate() {
-    if (this.fx && this.now() - this.fx.at < 3600_000) return this.fx.value;
+    if (this.fiat === 'usd') return 1;
+    const age = this.fx ? this.now() - this.fx.at : Infinity;
+    if (age >= 0 && age <= this.fxMaxAgeMs && this.now() - this.fx.checkedAt < 3600_000) return this.fx.value;
     try {
-      const value = await usdToFiat(this.fetch, this.fiat, this.timeoutMs);
-      this.fx = { value, at: this.now() };
+      const observation = await fxObservation(this.fetch, this.fiat, this.timeoutMs);
+      const at = observation.at ?? this.now();
+      if (at > this.now() || this.now() - at > this.fxMaxAgeMs) throw new Error('Курс валюты устарел');
+      const value = observation.value;
+      this.fx = { value, at, checkedAt: this.now() };
       return value;
     } catch (e) {
-      if (this.fx) return this.fx.value; // курс валют за пару часов почти не меняется
+      if (this.fx && this.now() >= this.fx.at && this.now() - this.fx.at <= this.fxMaxAgeMs) return this.fx.value;
       throw e;
     }
   }
@@ -118,6 +129,7 @@ export class RateService {
         if (fx instanceof Error) return errors.push(`${n}: USD→${this.fiat} ${fx.message}`);
         got[n] = r.value * fx;
       } else got[n] = r.value;
+      if (!Number.isFinite(got[n]) || got[n] <= 0) { delete got[n]; errors.push(n + ': нет конечной цены'); }
     });
     const values = Object.values(got);
     if (!values.length) {
@@ -131,7 +143,12 @@ export class RateService {
       .map(([n]) => n);
     const kept = Object.entries(got).filter(([n]) => !dropped.includes(n));
     const market = median(kept.map(([, v]) => v));
-    this.cache = { market, at: this.now(), sources: Object.fromEntries(kept), dropped };
+    if (!Number.isFinite(market) || market <= 0 || round2(this.quoteFrom(market)) <= 0) {
+      this.lastError = 'Источники не согласны по цене';
+      throw new Error(this.lastError);
+    }
+    const fxAt = this.fiat !== 'usd' && kept.some(([n]) => IN_USD.has(n)) ? this.fx?.at : null;
+    this.cache = { market, at: this.now(), fxAt, sources: Object.fromEntries(kept), dropped };
     this.lastError = errors.length ? errors.join('; ') : null;
     return this.cache;
   }
@@ -139,6 +156,12 @@ export class RateService {
   /** Курс для клиента с наценкой. */
   quoteFrom(market) {
     return market / (1 + this.markupPct / 100);
+  }
+
+  fresh(c = this.cache) {
+    const t = this.now();
+    return !!c && t >= c.at && t - c.at <= this.maxAgeMs &&
+      (c.fxAt == null || (t >= c.fxAt && t - c.fxAt <= this.fxMaxAgeMs));
   }
 
   /**
@@ -149,12 +172,12 @@ export class RateService {
     if (this.fixedRate) {
       return { rate: this.fixedRate, market: this.fixedRate, source: 'fixed', at: null, age_s: 0 };
     }
-    if (!this.cache || this.now() - this.cache.at > this.refreshMs) {
+    if (!this.fresh() || this.now() - this.cache.at > this.refreshMs) {
       await this.refresh().catch(() => {});
     }
     const c = this.cache;
     const age = c ? this.now() - c.at : Infinity;
-    if (!c || age > this.maxAgeMs) {
+    if (!this.fresh(c)) {
       const why = this.lastError ? ` (${this.lastError})` : '';
       throw Object.assign(new Error(`Нет свежего курса ZEC/${this.fiat.toUpperCase()}${why}. Счёт не выставлен — попробуйте через минуту или задайте ZEC_RATE`), { status: 503 });
     }
@@ -171,7 +194,7 @@ export class RateService {
   /** Текущий рыночный курс без похода в сеть (для пересчёта поздних платежей). null, если неизвестен. */
   peek() {
     if (this.fixedRate) return this.fixedRate;
-    return this.cache && this.now() - this.cache.at <= this.maxAgeMs ? round2(this.cache.market) : null;
+    return this.fresh() ? round2(this.cache.market) : null;
   }
 
   status() {
@@ -186,7 +209,8 @@ export class RateService {
       dropped: c?.dropped ?? [],
       updatedAt: c ? new Date(c.at).toISOString() : null,
       ageS: c ? Math.round((this.now() - c.at) / 1000) : null,
-      fresh: !!this.fixedRate || (!!c && this.now() - c.at <= this.maxAgeMs),
+      fxUpdatedAt: c?.fxAt == null ? null : new Date(c.fxAt).toISOString(),
+      fresh: !!this.fixedRate || this.fresh(c),
       lastError: this.lastError,
     };
   }

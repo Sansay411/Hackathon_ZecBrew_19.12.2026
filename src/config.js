@@ -6,6 +6,8 @@ const port = Number(env.PORT || 3000);
 export const config = {
   botToken: env.BOT_TOKEN || '',
   port,
+  listenAddress: env.LISTEN_HOST || '',
+  shopTimeZone: env.SHOP_TIME_ZONE || 'Asia/Almaty',
   publicUrl: (env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/$/, ''),
   miniAppUrl: (env.MINI_APP_URL || '').replace(/\/$/, ''),
   ownerIds: list(env.OWNER_TG_IDS).map((id) => /^[1-9]\d*$/.test(id) ? Number(id) : NaN),
@@ -18,6 +20,7 @@ export const config = {
   rates: {
     refreshMs: Number(env.RATE_REFRESH_MS || 60_000),
     maxAgeMs: Number(env.RATE_MAX_AGE_MS || 10 * 60_000),
+    fxMaxAgeMs: Number(env.FX_MAX_AGE_MS || 24 * 3600_000),
     maxSpreadPct: Number(env.RATE_MAX_SPREAD_PCT || 3),
     markupPct: Number(env.RATE_MARKUP_PCT || 0),
   },
@@ -45,7 +48,7 @@ export const config = {
 const isLocal = (url) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(url);
 
 // A local URL must not accidentally expose the till on the LAN.
-export const listenHost = (c = config) => (c.devAuth || isLocal(c.publicUrl)) ? '127.0.0.1' : '0.0.0.0';
+export const listenHost = (c = config) => (c.devAuth || isLocal(c.publicUrl)) ? '127.0.0.1' : (c.listenAddress || '127.0.0.1');
 
 const positive = (v) => Number.isSafeInteger(v) && v > 0;
 const validPublicUrl = (v) => {
@@ -60,10 +63,16 @@ export function unsafeConfigError(c = config) {
   if (c.devAuth && (c.botToken || !isLocal(c.publicUrl) || c.zcash?.network === 'main')) {
     return 'DEV_AUTH=1 допустим только локально, в testnet, без BOT_TOKEN. Для Telegram задайте DEV_AUTH=0.';
   }
+  if (c.listenAddress && !['127.0.0.1', '0.0.0.0', '::1'].includes(c.listenAddress)) return 'LISTEN_HOST: 127.0.0.1, ::1 or 0.0.0.0.';
+  if (c.shopTimeZone) {
+    try { new Intl.DateTimeFormat('en', { timeZone: c.shopTimeZone }); }
+    catch { return 'SHOP_TIME_ZONE: unknown IANA time zone.'; }
+  }
   if (c.miniAppUrl && !validPublicUrl(c.miniAppUrl)) return 'MINI_APP_URL должен использовать HTTPS без учётных данных.';
   if (!isLocal(c.publicUrl) && !validPublicUrl(c.publicUrl)) return 'Внешний PUBLIC_URL должен использовать HTTPS без учётных данных.';
   if (c.ownerIds && !c.ownerIds.every(positive)) return 'OWNER_TG_IDS: нужны положительные целые Telegram ID.';
   if (c.port != null && (!positive(c.port) || c.port > 65535)) return 'PORT: ожидается 1–65535.';
+  if (c.rates?.fxMaxAgeMs != null && !positive(c.rates.fxMaxAgeMs)) return 'FX_MAX_AGE_MS: ожидается положительное число миллисекунд.';
   if (c.orderTtlMin != null && (!positive(c.orderTtlMin) || c.orderTtlMin > 1440)) return 'ORDER_TTL_MIN: ожидается 1–1440.';
   if (c.fixedRate != null && (!Number.isFinite(c.fixedRate) || c.fixedRate <= 0)) return 'ZEC_RATE: нужен положительный курс.';
   const z = c.zcash;
