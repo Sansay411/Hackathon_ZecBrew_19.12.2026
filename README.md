@@ -30,19 +30,19 @@ Payments, Finance & Commerce · Zcash Build Weekend Kazakhstan · 19–20 Dec 20
 
 <br><br>
 
-<img src="web/assets/hero-winter.webp" width="860" alt="ZecBrew — specialty coffee paid with shielded ZEC on Zcash testnet">
+<img src="docs/readme-hero.webp" width="860" alt="ZecBrew — specialty coffee paid with shielded ZEC on Zcash testnet">
 
 </div>
 
 <p align="center">
-  <a href="#description">Description</a>
-  &nbsp;·&nbsp; <a href="#zcash-integration">Zcash Integration</a>
-  &nbsp;·&nbsp; <a href="#demo">Demo</a>
-  &nbsp;·&nbsp; <a href="#running">Running</a>
-  &nbsp;·&nbsp; <a href="#team-and-guest-access">Team &amp; Guests</a>
-  &nbsp;·&nbsp; <a href="#testing">Testing</a>
-  &nbsp;·&nbsp; <a href="#limitations">Limitations</a>
-  &nbsp;·&nbsp; <a href="#team">Team &amp; AI</a>
+  <a href="#description"><img src="https://img.shields.io/badge/Description-26231C?style=flat-square" alt="Description"></a>&nbsp;
+  <a href="#zcash-integration"><img src="https://img.shields.io/badge/Zcash_Integration-F4B728?style=flat-square&logo=zcash&logoColor=0B0A08" alt="Zcash Integration"></a>&nbsp;
+  <a href="#demo"><img src="https://img.shields.io/badge/Demo_%26_TXIDs-26231C?style=flat-square" alt="Demo and TXIDs"></a>&nbsp;
+  <a href="#running"><img src="https://img.shields.io/badge/Running-26231C?style=flat-square" alt="Running"></a>&nbsp;
+  <a href="#team-and-guest-access"><img src="https://img.shields.io/badge/Team_%26_Guests-26231C?style=flat-square" alt="Team and Guests"></a>&nbsp;
+  <a href="#testing"><img src="https://img.shields.io/badge/Testing-26231C?style=flat-square" alt="Testing"></a>&nbsp;
+  <a href="#limitations"><img src="https://img.shields.io/badge/Limitations-26231C?style=flat-square" alt="Limitations"></a>&nbsp;
+  <a href="#team"><img src="https://img.shields.io/badge/Team_%26_AI-26231C?style=flat-square" alt="Team and AI"></a>
 </p>
 
 ---
@@ -106,8 +106,8 @@ flowchart LR
 
 | # | Bill | Pool | Block | Confirmations (at tip `4765664`) | Observed (UTC) | TXID & Explorer |
 |---:|---|---|---:|---:|---|---|
-| 1 | 900 ₸ (`290000 zat` / `0.0029 TAZ`) | `Ironwood · NU6.3` (`output_index: 0`) | `4765305` | `360` | `2026-12-20T08:53:43Z` | [`04a7f032…db30aae0`](https://testnet.cipherscan.app/tx/04a7f032f0927859a54435302ae4d458d59761155b3b126675459079db30aae0) |
-| 2 | 900 ₸ (`290000 zat` / `0.0029 TAZ`) | `Ironwood · NU6.3` (`output_index: 1`) | `4765390` | `275` | `2026-12-20T09:22:55Z` | [`dddacb2b…739f12f3`](https://testnet.cipherscan.app/tx/dddacb2b4c458a260157ddc520b7123388016c5215e984ad6bd462a5739f12f3) |
+| 1 | 900 ₸ (`290000 zat` / `0.0029 TAZ`) | `Ironwood · NU6.3` (`output_index: 0`) | `4765305` | `360` | `2026-12-20T08:53:43Z` | <a href="https://testnet.cipherscan.app/tx/04a7f032f0927859a54435302ae4d458d59761155b3b126675459079db30aae0"><img src="https://img.shields.io/badge/cipherscan-04a7f032...aae0-F4B728?style=flat-square&logo=zcash&logoColor=F4B728&labelColor=181411" alt="04a7f032"></a> |
+| 2 | 900 ₸ (`290000 zat` / `0.0029 TAZ`) | `Ironwood · NU6.3` (`output_index: 1`) | `4765390` | `275` | `2026-12-20T09:22:55Z` | <a href="https://testnet.cipherscan.app/tx/dddacb2b4c458a260157ddc520b7123388016c5215e984ad6bd462a5739f12f3"><img src="https://img.shields.io/badge/cipherscan-dddacb2b...12f3-F4B728?style=flat-square&logo=zcash&logoColor=F4B728&labelColor=181411" alt="dddacb2b"></a> |
 
 Full 64-hex TXIDs:
 - `04a7f032f0927859a54435302ae4d458d59761155b3b126675459079db30aae0`

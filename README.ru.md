@@ -16,7 +16,15 @@
   <img src="https://img.shields.io/badge/ключи_траты-0-F4B728?style=flat-square&labelColor=181411" alt="0 ключей траты">
 </p>
 
-[Основной README (EN)](README.md) · [Сценарий видео](docs/DEMO-SCRIPT.md) · [Субтитры EN / RU](docs/VIDEO-SUBTITLES.md) · [Чек-лист подачи](docs/SUBMISSION-CHECKLIST.md) · [Настройка testnet](docs/TESTNET.md)
+<p>
+  <a href="README.md"><img src="https://img.shields.io/badge/README_(EN)-F4B728?style=flat-square&logo=zcash&logoColor=0B0A08" alt="README EN"></a>&nbsp;
+  <a href="docs/DEMO-SCRIPT.md"><img src="https://img.shields.io/badge/Сценарий_видео-26231C?style=flat-square" alt="Сценарий видео"></a>&nbsp;
+  <a href="docs/VIDEO-SUBTITLES.md"><img src="https://img.shields.io/badge/Субтитры_EN_·_RU-26231C?style=flat-square" alt="Субтитры EN / RU"></a>&nbsp;
+  <a href="docs/SUBMISSION-CHECKLIST.md"><img src="https://img.shields.io/badge/Чек--лист_подачи-26231C?style=flat-square" alt="Чек-лист подачи"></a>&nbsp;
+  <a href="docs/TESTNET.md"><img src="https://img.shields.io/badge/Настройка_testnet-26231C?style=flat-square" alt="Настройка testnet"></a>
+</p>
+
+<img src="docs/readme-hero.webp" width="840" alt="ZecBrew — касса кофейни с оплатой shielded ZEC">
 
 </div>
 
