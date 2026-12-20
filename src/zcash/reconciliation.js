@@ -1,3 +1,4 @@
+import { BILL_POOLS } from './devtool.js';
 import { codeFromMemo, noteKey } from './watcher.js';
 import { formatZec } from './zip321.js';
 
@@ -39,7 +40,7 @@ export function applySnapshot(db, network, snapshot, touched, unmatched) {
   const deactivate = db.prepare('UPDATE payments SET active = 0, confirmations = 0 WHERE id = ?');
 
   for (const [key, n] of snapshot.outputs) {
-    const recipient = n.pool === 'orchard' && n.address ? invoice.get(network, n.address) : null;
+    const recipient = BILL_POOLS.has(n.pool) && n.address ? invoice.get(network, n.address) : null;
     const code = codeFromMemo(n.memo);
     const orderId = recipient && (!code || code === recipient.code) ? recipient.id : null;
     const match = orderId ? 'address' : 'none';
@@ -75,7 +76,7 @@ function statusOf(p, snapshot) {
   const n = snapshot.outputs.get(p.note_key);
   if (!n) return 'missing';
   const code = codeFromMemo(n.memo);
-  if (!p.active || n.txid !== p.txid || n.pool !== 'orchard' || n.pool !== p.pool ||
+  if (!p.active || n.txid !== p.txid || !BILL_POOLS.has(n.pool) || n.pool !== p.pool ||
       n.index !== p.output_index || !n.address || n.address !== p.address || (code && code !== p.code) ||
       p.payment_provider !== p.provider || p.payment_network !== p.network ||
       n.zat !== p.zat || n.memo !== p.memo || n.height !== p.height || n.confirmations !== p.confirmations) {

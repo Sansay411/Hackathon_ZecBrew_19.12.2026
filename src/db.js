@@ -138,6 +138,8 @@ function migrate(db) {
     `));
   }
   db.exec(`UPDATE orders SET seen_zat = received_zat WHERE status = 'paid' AND seen_zat = 0 AND received_zat IS NOT NULL`);
+  // Ironwood notes recorded before the pool had a name: rename them so the next scan can credit them.
+  db.exec("UPDATE payments SET pool = 'ironwood', note_key = replace(note_key, ':4:', ':ironwood:') WHERE pool = '4'");
 }
 
 export function tx(db, fn) {

@@ -265,3 +265,18 @@ test('смена UFVK или сети в той же БД не отменяет 
     assert.equal(cafe.getOrder(a.id).status, 'paid');
   }
 });
+
+test('Ironwood: перевод на адрес счёта закрывает его, в том числе записанный раньше как пул 4', async (t) => {
+  const { cafe, reader, watcher, db } = shop(t);
+  const a = await cafe.createOrder(invoice);
+  // What the till stored before it knew the Ironwood pool: unmatched, pool "4".
+  reader.received = async () => [output(a, { pool: '4' })];
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).status, 'pending');
+  db.exec("UPDATE payments SET pool = 'ironwood', note_key = replace(note_key, ':4:', ':ironwood:') WHERE pool = '4'");
+  reader.received = async () => [output(a, { pool: 'ironwood' })];
+  await watcher.tick();
+  assert.equal(cafe.getOrder(a.id).status, 'paid');
+  assert.equal(cafe.listPayments().length, 1);
+  assert.equal(cafe.report(period).reconciliation.rows[0].status, 'verified');
+});

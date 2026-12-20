@@ -95,7 +95,7 @@ async function api(path, body) {
     const headers = { 'x-display-token': TOKEN };
     if (saved && path.startsWith('/orders/')) headers['x-order-key'] = saved.key;
     if (body) headers['content-type'] = 'application/json';
-    const res = await fetch(`/api/public${path}`, {
+    const res = await fetch(`${window.TILL || ''}/api/public${path}`, {
       method: body ? 'POST' : 'GET',
       headers,
       body: body ? JSON.stringify(body) : undefined,

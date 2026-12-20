@@ -12,6 +12,7 @@ import { LightwalletdClient } from './zcash/lightwalletd.js';
 import { createApi } from './api.js';
 import { createPublicApi } from './display.js';
 import { createBot } from './bot.js';
+import { miniAppCors } from './cors.js';
 
 // MockProvider is a unit-test double only. The running till never simulates payments:
 // every «paid» status comes from a note decrypted with the shop's viewing key.
@@ -68,6 +69,7 @@ app.use((_req, res, next) => {
   next();
 });
 app.locals.watcher = watcher;
+if (config.miniAppUrl) app.use('/api', miniAppCors(config.miniAppUrl));
 app.use('/api/public', createPublicApi({ cafe, config, rates }));
 app.use('/api', createApi({ cafe, config, watcher, rates }));
 app.use(express.static(path.join(root, '..', 'web'), { extensions: ['html'] }));

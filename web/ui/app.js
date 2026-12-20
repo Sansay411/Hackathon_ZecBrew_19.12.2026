@@ -90,8 +90,8 @@ async function api(path, { method = 'GET', body, raw = false } = {}) {
   const headers = {};
   if (body) headers['content-type'] = 'application/json';
   if (inTg) headers.authorization = `tma ${tg.initData}`;
-  else headers['x-dev-user'] = localStorage.getItem('zb.dev') || '1002';
-  const res = await fetch(`/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  else if (!window.TILL) headers['x-dev-user'] = localStorage.getItem('zb.dev') || '1002'; // local sign-in only
+  const res = await fetch(`${window.TILL || ''}/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
   if (raw && res.ok) return res;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(data.error || `Ошибка ${res.status}`); e.status = res.status; throw e; }

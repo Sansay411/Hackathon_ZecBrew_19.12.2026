@@ -41,5 +41,5 @@ ufvk.txt
 # Codex source PNGs stay local; the app serves the WebP/GIF exports.
 web/assets/gen/*.png
 
-# Written by `npm run telegram`: the till address the Serverless Mini App forwards to.
-tg-app/till.js
+# Built by `npm run telegram` for Telegram Serverless (scripts/tg-build.mjs).
+tg-app/

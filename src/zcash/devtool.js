@@ -7,7 +7,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { decodeMemo } from './watcher.js';
 import { assertViewOnly, withWalletLock } from './diversified.js';
 
-const POOL = { 0: 'transparent', 2: 'sapling', 3: 'orchard' };
+const POOL = { 0: 'transparent', 2: 'sapling', 3: 'orchard', 4: 'ironwood' };
+// Pools that pay a per-bill Orchard receiver. Since Ironwood (NU6.3) a wallet paying that
+// same address puts the note in the Ironwood pool instead of Orchard.
+export const BILL_POOLS = new Set(['orchard', 'ironwood']);
 export const txidHex = (bytes) => Buffer.from(bytes).reverse().toString('hex');
 
 function inspect(dbFile, ufvk, select) {
@@ -87,7 +90,7 @@ export function verifyPaidOutput(file, txid, tx, notes, tip, minConf, network) {
   if (!['test', 'main'].includes(network) || !Number.isSafeInteger(tip) ||
       !Number.isSafeInteger(minConf) || minConf < 1 || !Number.isSafeInteger(tx.height) ||
       tx.height < 1 || tip - tx.height + 1 < minConf) throw new Error('Недостаточно подтверждений в сети');
-  const matching = notes.filter((n) => n.txid === txid && n.pool === 'orchard' && n.height === tx.height && n.address);
+  const matching = notes.filter((n) => n.txid === txid && BILL_POOLS.has(n.pool) && n.height === tx.height && n.address);
   if (!matching.length) throw new Error('Нет входящей ноты с таким txid и высотой у кассы. Дождитесь sync.');
   const db = new DatabaseSync(file, { readOnly: true });
   try {

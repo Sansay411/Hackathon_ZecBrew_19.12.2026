@@ -1,12 +1,12 @@
 // Tints Telegram's header and bottom bar to whatever the screen shows at its top and bottom edge.
 // Each rule is [selector, color]; the first element under the point that matches one wins.
-const LIT = '#f1f0ed'; // the light product stage
+const LIT = ['#f2f1ee', '#d8d6d0']; // the light product stage, shaded from its top to its foot
 const DARK = '#0b0a08'; // the page
 const GLOW = '#1f190b'; // the amber glow at the foot of a panel
 
 const RULES = {
   till: {
-    top: [['body.scrolled #top', DARK], ['.stage', LIT], ['.sheet-card', '#100f0c'],
+    top: [['body.scrolled:not(:has(#view .stage)) #top', DARK], ['.stage', LIT], ['.sheet-card', '#100f0c'],
       ['html:has(.pay.won) body', '#30260d'], ['body', DARK]],
     bottom: [['.pd-panel', GLOW], ['.sheet-card', '#100f0c'], ['.pay-panel', '#0f0e0b'], ['.stage', LIT],
       ['html:has(.pay.won) body', DARK], ['body', GLOW]],
@@ -19,16 +19,28 @@ const RULES = {
   },
 };
 
-// The sheet backdrop darkens what is behind it.
-const dim = (hex, k) => '#' + [1, 3, 5]
-  .map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
+const channels = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const toHex = rgb => '#' + rgb.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+
+// A rule's color, taken at the sampled height when it is a gradient, then darkened by a backdrop.
+function tone(color, el, y, shade) {
+  let rgb;
+  if (Array.isArray(color)) {
+    const box = el.getBoundingClientRect();
+    // Eight steps are smooth to the eye and keep Telegram from being repainted on every pixel.
+    const at = Math.round(Math.min(1, Math.max(0, (y - box.top) / (box.height || 1))) * 8) / 8;
+    const [from, to] = color.map(channels);
+    rgb = from.map((v, i) => v + (to[i] - v) * at);
+  } else rgb = channels(color);
+  return toHex(rgb.map(v => v * shade));
+}
 
 function colorAt(x, y, rules) {
   let shade = 1;
   for (const el of document.elementsFromPoint(x, y)) {
     if (el.matches('.scrim')) { shade = .34; continue; }
     const rule = rules.find(([selector]) => el.matches(selector));
-    if (rule) return dim(rule[1], shade);
+    if (rule) return tone(rule[1], el, y, shade);
   }
   return DARK;
 }

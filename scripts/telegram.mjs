@@ -1,8 +1,8 @@
 // ZecBrew in Telegram: opens an HTTPS tunnel to this PC and starts the till with the bot.
 // Run with `npm run telegram`. Needs cloudflared, and BOT_TOKEN and OWNER_TG_IDS in env.telegram (or env.testnet).
 import { spawn, spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
 import net from 'node:net';
+import { buildMiniApp } from './tg-build.mjs';
 
 const PORT = 3001;
 const stop = (message) => {
@@ -38,12 +38,13 @@ const url = await new Promise((resolve) => {
 });
 console.log(`Public address: ${url}`);
 
-// Point the stable Mini App address (Telegram Serverless) at this tunnel. This happens before
-// the bot starts: long polling then takes the updates, whatever webhook the CLI may have set.
+// Publish the Mini App to the bot's own address on Telegram Serverless, calling the till through
+// this tunnel. It has to run there: Telegram ignores Mini App methods (bar colors, Back button)
+// from any origin but the one that was opened. This happens before the bot starts: long polling then takes the updates, whatever webhook the CLI may have set.
 let miniAppUrl = '';
 const key = process.env.ZECBREW_TGCLOUD_TOKEN;
 if (key) {
-  writeFileSync('tg-app/till.js', `window.TILL = ${JSON.stringify(url)};\n`);
+  await buildMiniApp(url);
   const push = spawnSync('npx --yes @tgcloud/cli@0.3.0 push tg-app', {
     shell: true, stdio: ['ignore', 'inherit', 'inherit'], timeout: 90_000,
     env: { ...process.env, TGCLOUD_TOKEN: key },
